@@ -1,6 +1,6 @@
 # Smart Food Inventory System
 
-A simple student-level SIS project for managing food at home, tracking expiration dates, and recommending recipes from available ingredients.
+Full-stack web app for tracking food at home: products and expiration dates, AI-generated recipes that use soon-expiring ingredients first, and an admin dashboard with usage and AI cost metrics. Backend: Django REST Framework + PostgreSQL with JWT auth; frontend: React (Vite). Built as a university SIS project at KBTU.
 
 ## Tech Stack
 
@@ -233,7 +233,7 @@ Weaknesses: not mainly focused on expiration dates or automatic use-first food s
 
 The backend owns authentication, database models, product CRUD, profile preferences, AI recipe generation, AI expiration estimates, and dashboard statistics. The frontend provides a simple interface for students and home users: register, login, manage food, see expiration warnings, update preferences, and view detailed AI recipes.
 
-The system is intentionally simple and readable, so it is suitable for a student SIS project.
+The code is kept simple and readable on purpose, with a clear split between models, serializers and views.
 
 ## Admin Dashboard
 
