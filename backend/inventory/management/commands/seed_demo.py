@@ -79,9 +79,12 @@ class Command(BaseCommand):
         for rid, days_ago, stars in DEMO_HISTORY:
             S.record_cook(user.id, rid, stars=stars, people=[user.username], when=today - timedelta(days=days_ago))
         S.save(user.id, "seed:syrniki")
+        # A favourite with pine nuts: "Cook again" for Aigerim (tree nut allergy) shows a graph fix.
+        S.record_cook(user.id, "seed:pesto_pasta", stars=5, people=[user.username], when=today - timedelta(days=12))
+        S.save(user.id, "seed:pesto_pasta")
 
         self.stdout.write(self.style.SUCCESS(
             f"Demo user ready: {DEMO_USERNAME} / {DEMO_PASSWORD} "
-            f"({len(DEMO_PRODUCTS)} products, 2 people, {len(DEMO_HISTORY)} cooked recipes)"
+            f"({len(DEMO_PRODUCTS)} products, 2 people, {len(DEMO_HISTORY) + 1} cooked recipes)"
         ))
         self.stdout.write(f"Graph now: {S.stats()}")
