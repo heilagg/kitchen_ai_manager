@@ -5,14 +5,30 @@ Branch: `relate-hackathon`. A new Claude Code session should continue from the f
 ## Phases (Part A)
 
 - [x] 1. Prep: `.gitignore`, "Sync local changes" commit on `main`, branch, Relate API study
-- [ ] 2. Graph layer (`backend/inventory/graph/`), model, `seed_graph`, product sync (signals + `sync_graph`)
-- [ ] 3. Backend: context subgraph, validation, offline fallback, tests
-- [ ] 4. Frontend: people picker, wishes, badges, "Why?" paths
-- [ ] 5. "I cooked this", save / not for me / rating, people and allergies
-- [ ] 6. `seed_demo`, store committed, explore script, SQLite fallback, one-command demo, clean-clone check
-- [ ] 7. README, DEVPOST.md, VIDEO_SCRIPT.md, SUBMIT_CHECKLIST.md
+- [x] 2. Graph layer (`backend/inventory/graph/`), model, `seed_graph`, product sync (signals + `sync_graph`)
+- [x] 3. Backend: context subgraph, validation, offline fallback, tests
+- [x] 4. Frontend: people picker, wishes, badges, "Why?" paths
+- [x] 5. "I cooked this", save / not for me / rating, people and allergies
+- [x] 6. `seed_demo`, store committed, explore script, SQLite fallback, one-command demo, clean-clone check
+- [x] 7. README, DEVPOST.md, VIDEO_SCRIPT.md, SUBMIT_CHECKLIST.md
 
 Part B starts only after Part A is committed and pushed.
+
+### Part A status (2026-12-11)
+
+Done and verified: tests (39) pass on SQLite and Postgres, `npm run build` passes, clean clone + `scripts/demo.sh` works,
+browser check of: AI recipes with graph context, badges, Why? paths, Cook again with allergy fix, I cooked this (deductions + memory), EN/RU.
+`relate-hackathon` merged into `main` after Part A so judges see the final version on the default branch; Part B continues on the branch.
+
+## Part B (personal use, after the deadline)
+
+- [ ] B1 Quick add from one line of text
+- [ ] B2 Add by photo (OpenAI vision)
+- [ ] B3 Shopping list + "buy 1-3 items to unlock the most recipes"
+- [ ] B4 Mobile layout, PWA, cooking mode with timers, Wake Lock
+- [ ] B5 "Use today" morning block
+- [ ] B6 3-day planner
+- [ ] B7 Home-network / deploy notes
 
 ## Relate API (verified with relate-db 1.6.0 in backend/.venv)
 
@@ -39,3 +55,8 @@ Part B starts only after Part A is committed and pushed.
 - Allergen conflict: one repair request to the AI with the graph path as explanation; if that fails or there is no AI, deterministic substitution through `SUBSTITUTE_FOR` (only substitutes that are themselves safe); if no safe substitute exists, the recipe is blocked with the reason.
 - Diet violation / dislike: warning with a suggested substitute, not a block.
 - Product name: **FridgeGraph**.
+- The user's own `backend/.env` points at `data/personal.rl` (gitignored), so daily use never touches the committed demo store. `scripts/demo.sh` and `make seed` force `DB_ENGINE=sqlite` and `data/kitchen.rl`.
+- The committed store is always rebuilt from a fresh SQLite DB (`make seed`), so the demo user is `user_id = 1` in both.
+- In AI mode the app adds one classic graph recipe next to the AI ideas (familiar fallback, and it shows the graph fix when relevant).
+- The demo's favourite "Pasta with basil pesto" makes the allergy fix visible on "Cook again" with Aigerim selected; the AI itself almost always respects the NEVER USE list.
+- Products with no amount are never deducted by "I cooked this".

@@ -204,7 +204,7 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
       {dashboard?.warning && (
         <div className="warning">
           <AlertTriangle size={18} />
-          {dashboard.warning}
+          {t.expiringWarning}
         </div>
       )}
 
