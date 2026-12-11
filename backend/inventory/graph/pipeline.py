@@ -110,3 +110,43 @@ def recheck(user, recipe_row, pids=None, language="en"):
             return S.finalize(ctx, recipe, still, original_conflicts=conflicts)
         return S.finalize(ctx, recipe, conflicts)
     return recipe
+
+
+PLAN_WISH = (
+    "A {days}-day dinner plan: one different dinner per day. Day 1 must use the products that expire first, "
+    "later days the rest. Share ingredients between days so little needs to be bought. No repeats."
+)
+
+
+def plan(user, pids=None, days=3, language="en"):
+    """Multi-day plan that uses the most expiring food, with one combined shopping list."""
+    days = max(2, min(5, int(days or 3)))
+    result, usages = generate(user, pids=pids, wish=PLAN_WISH.format(days=days), language=language, count=days)
+    recipes = [r for r in result["recipes"] if r["graph"]["status"] != "blocked"]
+    ai_first = [r for r in recipes if r.get("source") == "ai"] + [r for r in recipes if r.get("source") != "ai"]
+    chosen = ai_first[:days]
+
+    def urgency(recipe):
+        found = [i.get("expiring_days") for i in recipe["ingredients"] if i.get("expiring_days") is not None]
+        return (min(found) if found else 99, -len(found))
+
+    chosen.sort(key=urgency)
+    shopping = {}
+    for recipe in chosen:
+        for item in recipe["ingredients"]:
+            if item.get("availability") not in ("buy", "low") or item.get("optional"):
+                continue
+            key = item.get("graph_name") or item.get("name")
+            need = float(item.get("amount_g") or 0)
+            if item.get("availability") == "low" and item.get("have_g") is not None:
+                need = max(0.0, need - float(item["have_g"]))
+            entry = shopping.setdefault(key, {"name": item.get("name"), "amount_g": 0.0, "for": []})
+            entry["amount_g"] += need
+            entry["for"].append(recipe["title"])
+    return {
+        "mode": result["mode"],
+        "notice": result["notice"],
+        "context": result["context"],
+        "days": [{"day": i + 1, "recipe": r} for i, r in enumerate(chosen)],
+        "shopping": sorted(shopping.values(), key=lambda e: e["name"] or ""),
+    }, usages

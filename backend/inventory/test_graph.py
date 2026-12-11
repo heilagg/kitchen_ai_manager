@@ -393,3 +393,21 @@ class UseTodayTests(GraphTestCase):
         self.assertEqual([i["name"] for i in data["items"]], ["Eggs", "Spinach"])
         self.assertTrue(data["ideas"])
         self.assertTrue(all(r["cook_time_minutes"] <= 30 for r in data["ideas"]))
+
+
+@override_settings(OPENAI_API_KEY="")
+class PlanTests(GraphTestCase):
+    def test_offline_three_day_plan_starts_with_most_urgent(self):
+        self.add_product("Spinach", 200, "g", 1)
+        self.add_product("Eggs", 6, "pcs", 3)
+        self.add_product("Feta", 150, "g", 3)
+        self.add_product("Pasta", 500, "g", 90)
+        self.add_product("Potatoes", 2, "kg", 30)
+        data = self.client.post("/recipes/plan/", {"days": 3}, format="json").data
+        self.assertEqual(data["mode"], "offline")
+        self.assertEqual([d["day"] for d in data["days"]], [1, 2, 3])
+        titles = [d["recipe"]["title"] for d in data["days"]]
+        self.assertEqual(len(set(titles)), 3)
+        first_ings = {i["graph_name"] for i in data["days"][0]["recipe"]["ingredients"]}
+        self.assertIn("Spinach", first_ings)
+        self.assertIsInstance(data["shopping"], list)

@@ -20,15 +20,24 @@ Done and verified: tests (39) pass on SQLite and Postgres, `npm run build` passe
 browser check of: AI recipes with graph context, badges, Why? paths, Cook again with allergy fix, I cooked this (deductions + memory), EN/RU.
 `relate-hackathon` merged into `main` after Part A so judges see the final version on the default branch; Part B continues on the branch.
 
-## Part B (personal use, after the deadline)
+## Part B (personal use)
 
-- [ ] B1 Quick add from one line of text
-- [ ] B2 Add by photo (OpenAI vision)
-- [ ] B3 Shopping list + "buy 1-3 items to unlock the most recipes"
-- [ ] B4 Mobile layout, PWA, cooking mode with timers, Wake Lock
-- [ ] B5 "Use today" morning block
-- [ ] B6 3-day planner
-- [ ] B7 Home-network / deploy notes
+- [x] B1 Quick add from one line of text
+- [x] B2 Add by photo (OpenAI vision)
+- [x] B3 Shopping list + "buy 1-3 items to unlock the most recipes"
+- [x] B4 Mobile layout, PWA, cooking mode with timers, Wake Lock
+- [x] B5 "Use today" morning block
+- [x] B6 3-day planner
+- [x] B7 Home-network / deploy notes
+
+Part B decisions:
+- Part B stays on `relate-hackathon` until the judging is over; `main` keeps the Part A version that was submitted. Merge after the deadline.
+- Quick add works without a key (rule parser); photo needs a key. Every parse ends in an editable preview, nothing is saved blindly.
+- "Buy to unlock" is a greedy graph query over recipes missing at most 2 non-staple ingredients, skipping allergens of the selected people.
+- The planner reuses the generate pipeline (same validation) with a plan wish, then orders days by the soonest-expiring product used.
+- Notifications without external services: `manage.py daily_summary` (run from cron) prints the "Use today" summary for each user.
+- CORS origins are now read from `CORS_ALLOWED_ORIGINS` so a phone on the LAN can be allowed.
+- Wake Lock and the service worker need HTTPS or localhost; on plain HTTP from a phone they are skipped silently.
 
 ## Relate API (verified with relate-db 1.6.0 in backend/.venv)
 

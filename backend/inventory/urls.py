@@ -25,6 +25,7 @@ urlpatterns = [
     path("recipes/", G.generate_view, name="recipes"),
     path("recipes/generate/", G.generate_view, name="recipes_generate"),
     path("recipes/cook/", G.cook_view, name="recipes_cook"),
+    path("recipes/plan/", G.plan_view, name="recipes_plan"),
     path("recipes/save/", G.save_view, name="recipes_save"),
     path("recipes/unsave/", G.unsave_view, name="recipes_unsave"),
     path("recipes/reject/", G.reject_view, name="recipes_reject"),

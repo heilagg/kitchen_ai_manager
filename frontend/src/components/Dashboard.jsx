@@ -35,6 +35,8 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
   const [today, setToday] = useState(null);
   const [shopKey, setShopKey] = useState(0);
   const [cookMode, setCookMode] = useState(null);
+  const [plan, setPlan] = useState(null);
+  const [planning, setPlanning] = useState(false);
 
   async function loadProducts() {
     const [productData, dashboardData] = await Promise.all([api("/products/"), api("/dashboard/")]);
@@ -68,6 +70,7 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
 
   useEffect(() => {
     setResult(null);
+    setPlan(null);
     setSelectedRecipe(null);
   }, [language]);
 
@@ -111,6 +114,7 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         body: JSON.stringify({ people: selectedPeople, max_minutes: maxMinutes || null, wish, lang: language }),
       });
       setResult(data);
+      setPlan(null);
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -154,6 +158,33 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
     } catch (error) {
       setMessage(error.message);
     }
+  }
+
+  async function makePlan() {
+    setPlanning(true);
+    setMessage("");
+    try {
+      const data = await api("/recipes/plan/", {
+        method: "POST",
+        body: JSON.stringify({ people: selectedPeople, days: 3, lang: language }),
+      });
+      setPlan(data);
+      setResult(null);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setPlanning(false);
+    }
+  }
+
+  async function shopAll(recipes) {
+    let total = 0;
+    for (const recipe of recipes) {
+      const added = await api("/shopping/from-recipe/", { method: "POST", body: JSON.stringify({ recipe }) });
+      total += added.length;
+    }
+    setMessage(fmt(t.addedMissing, { n: total }));
+    setShopKey((k) => k + 1);
   }
 
   async function addMissingToShopping(recipe) {
@@ -260,6 +291,10 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         loading={recipeLoading}
         onGenerate={generate}
         onSelect={setSelectedRecipe}
+        plan={plan}
+        planning={planning}
+        onPlan={makePlan}
+        onShopAll={(recipes) => shopAll(recipes).catch((e) => setMessage(e.message))}
       />
 
       {message && <p className="message">{message}</p>}

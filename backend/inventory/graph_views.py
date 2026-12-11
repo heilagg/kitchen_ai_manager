@@ -95,6 +95,22 @@ def generate_view(request):
     return Response(result)
 
 
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@throttle_classes([RecipeThrottle])
+@graph_errors
+def plan_view(request):
+    """{people, days: 2-5, lang} -> a plan that uses the most expiring food + one shopping list."""
+    result, usages = pipeline.plan(
+        request.user,
+        pids=request.data.get("people") or [],
+        days=_int_or_none(request.data.get("days")) or 3,
+        language=_lang(request.data.get("lang")),
+    )
+    _log_usage(request.user, "meal_plan", usages)
+    return Response(result)
+
+
 def _owned_rid(user, rid):
     if not rid or not S.recipe_by_rid(user.id, rid):
         raise LookupError("Recipe not found.")

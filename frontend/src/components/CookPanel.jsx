@@ -1,5 +1,6 @@
 import React, { useState } from "react";
-import { ChefHat, Clock, Network, WifiOff } from "lucide-react";
+import { CalendarDays, ChefHat, Clock, Network, WifiOff } from "lucide-react";
+import PlanView from "./PlanView";
 import GraphBadge from "./GraphBadge";
 import { WhyPanel } from "./GraphPath";
 import { nutritionText } from "../utils";
@@ -19,6 +20,10 @@ export default function CookPanel({
   loading,
   onGenerate,
   onSelect,
+  plan,
+  planning,
+  onPlan,
+  onShopAll,
 }) {
   const [openWhy, setOpenWhy] = useState(null);
 
@@ -70,9 +75,13 @@ export default function CookPanel({
         </div>
         <div className="control-group wish-row">
           <input value={wish} maxLength={200} placeholder={t.wishPlaceholder} onChange={(e) => setWish(e.target.value)} />
-          <button onClick={onGenerate} disabled={loading}>
+          <button onClick={onGenerate} disabled={loading || planning}>
             <ChefHat size={17} />
             {loading ? t.thinking : t.suggest}
+          </button>
+          <button className="secondary" onClick={onPlan} disabled={loading || planning}>
+            <CalendarDays size={17} />
+            {planning ? t.planning : t.planDays}
           </button>
         </div>
       </div>
@@ -94,6 +103,8 @@ export default function CookPanel({
           {result.notice === "no_key" ? t.offlineNoKey : t.offlineFailed}
         </div>
       )}
+
+      <PlanView t={t} plan={plan} onSelect={onSelect} onShopAll={onShopAll} />
 
       <div className="recipe-grid">
         {(result?.recipes || []).map((recipe) => (

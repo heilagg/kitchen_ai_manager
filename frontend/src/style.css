@@ -683,7 +683,7 @@ button {
   font-size: 0.82rem;
 }
 .wish-row {
-  grid-template-columns: 1fr auto;
+  grid-template-columns: 1fr auto auto;
   align-items: center;
 }
 .context-line,
@@ -1227,4 +1227,23 @@ button {
   .chip {
     min-height: 44px;
   }
+}
+
+.plan-view {
+  margin-top: 16px;
+}
+.plan-view h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.plan-view .recipe-card {
+  cursor: pointer;
+}
+.plan-shopping {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
 }

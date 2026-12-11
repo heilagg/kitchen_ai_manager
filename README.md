@@ -315,6 +315,12 @@ All endpoints need a JWT (`Authorization: Bearer <access>`), except register and
 | POST | `/recipes/repeat/` | `{rid, people}`: re-check a remembered recipe against today's kitchen |
 | GET/POST | `/people/`, PUT/DELETE `/people/<pid>/` | People, allergies, diets, dislikes |
 | GET | `/graph/vocab/`, `/graph/stats/` | Allergens, diets, ingredients; node counts |
+| POST | `/recipes/plan/` | `{people, days, lang}` -> 3-day plan (most urgent food first) and one combined shopping list |
+| POST | `/products/parse/`, `/products/parse-photo/`, `/products/bulk/` | Quick add from one line of text or a photo, then save the edited preview |
+| GET/POST | `/shopping/`, DELETE `/shopping/<id>/`, POST `/shopping/<id>/bought/` | Shopping list; "bought" moves an item into the inventory |
+| POST | `/shopping/from-recipe/` | Add a recipe's missing ingredients |
+| GET | `/shopping/unlock/?people=` | Graph query: buy 1-3 items to unlock the most recipes (respects allergies) |
+| GET | `/today/` | "Use today": products that expire today or tomorrow and quick recipes for them |
 
 ## Tests
 
@@ -323,13 +329,45 @@ make test
 # or: cd backend && DB_ENGINE=sqlite .venv/bin/python manage.py test inventory
 ```
 
-39 tests. The graph tests use a temporary Relate store and cover: seeding and idempotency, EN/RU name matching, the context subgraph (expiring products, allergies of selected people only), allergen path detection with substitute suggestion, the keyword safety net, substitutes at home with ratios, AI repair with a mocked OpenAI, fallback to graph substitution when the repair fails, offline mode without a key and after an OpenAI error, "I cooked this" deductions and memory, save / not for me, JWT on every endpoint, and isolation between users.
+48 tests. The graph tests use a temporary Relate store and cover: seeding and idempotency, EN/RU name matching, the context subgraph (expiring products, allergies of selected people only), allergen path detection with substitute suggestion, the keyword safety net, substitutes at home with ratios, AI repair with a mocked OpenAI, fallback to graph substitution when the repair fails, offline mode without a key and after an OpenAI error, "I cooked this" deductions and memory, save / not for me, JWT on every endpoint, isolation between users, quick add parsing, the shopping list and the unlock query, "Use today" and the 3-day plan.
+
+## Daily use features
+
+- **Quick add**: type "2 kg potatoes, milk, 6 eggs" in one line (AI, or simple rules without a key) or take a photo of a receipt or the fridge (needs an OpenAI key). You always edit a preview before saving.
+- **Shopping list**: add missing ingredients from any recipe; mark an item as bought and it goes into the inventory with an estimated shelf life. **Buy to unlock** is a graph query: which 1-3 items open the most recipes, never with an allergen of the selected people.
+- **Use today**: products that expire today or tomorrow, with quick recipes for them. `python manage.py daily_summary` prints the same summary for every user (run it from cron for a morning reminder; no external services).
+- **3-day plan**: one dinner per day, the most urgent food first, plus one combined shopping list.
+- **Cooking mode**: one step at a time, big text, timers found in the steps ("10 min"), and the screen stays on (Wake Lock).
+- **PWA**: on a phone, "Add to Home Screen" installs FridgeGraph like an app (manifest + service worker in the production build).
+
+## Use it on your phone (home network)
+
+Run the backend and the frontend on your computer and open them from a phone on the same Wi-Fi. Find the computer's IP (macOS: `ipconfig getifaddr en0`, Windows: `ipconfig`), for example `192.168.1.20`.
+
+```bash
+# backend/.env
+DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,192.168.1.20
+CORS_ALLOWED_ORIGINS=http://localhost:5173,http://192.168.1.20:5173
+```
+
+```bash
+cd backend && .venv/bin/python manage.py runserver 0.0.0.0:8000
+```
+
+```bash
+cd frontend && VITE_API_URL=http://192.168.1.20:8000 npm run dev -- --host 0.0.0.0
+```
+
+Open `http://192.168.1.20:5173` on the phone. The Wake Lock API and the service worker need HTTPS (or localhost), so on plain HTTP the screen may still turn off in cooking mode; everything else works.
+
+## Deploy notes (not deployed)
+
+- One small VM or container is enough: Django with gunicorn, the built frontend (`npm run build`, the `dist/` folder) served by nginx or Caddy with HTTPS (needed for the PWA and Wake Lock).
+- Relate is embedded and opens its store file for writing in **one process only**. Run gunicorn with **one worker** and several threads (`gunicorn smart_food.wsgi -w 1 --threads 8`); every graph call already goes through one worker thread. Keep `RELATE_STORE_PATH` on a persistent disk and back it up together with the database.
+- Use PostgreSQL (`POSTGRES_*` variables), `DJANGO_DEBUG=False`, a real `DJANGO_SECRET_KEY`, and set `DJANGO_ALLOWED_HOSTS` and `CORS_ALLOWED_ORIGINS` to your domain.
+- Stop the server before running `seed_graph` or `sync_graph`: they need the store for writing.
 
 ## Roadmap
 
-- Quick add: "2 kg potatoes, milk, 6 eggs" in one line, parsed by AI with a preview.
-- Add products from a photo of a receipt or the fridge.
-- Shopping list from missing ingredients, and "buy 1-3 items to unlock the most recipes" as a graph query.
-- Mobile-first layout, PWA, step-by-step cooking mode with timers.
-- "Use today" morning summary and a 3-day plan that uses the most expiring food.
+- Push notifications for "Use today" (the `daily_summary` command is the base).
 - Vector search over recipes with Relate's vector index.
