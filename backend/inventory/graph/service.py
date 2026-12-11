@@ -769,8 +769,9 @@ def offline_recommendations(ctx, language="en", count=3):
             score += 2
         if any(n.get("name") in forbidden for n in required):
             score -= 1.5  # fixable, but slightly less attractive
-        if wish and any(w in normalize(row["title"]) for w in wish.split() if len(w) > 3):
-            score += 3
+        if wish:
+            title_words = normalize(f"{row['title']} {row.get('title_ru') or ''}")
+            score += 5 * sum(1 for w in set(wish.split()) if len(w) > 3 and w[:5] in title_words)
         scored.append((score, row))
     scored.sort(key=lambda x: -x[0])
 
@@ -844,10 +845,13 @@ def upsert_user_recipe(uid, recipe, source="ai"):
     return rid
 
 
-def record_cook(uid, rid, stars=None, people=None):
+def record_cook(uid, rid, stars=None, people=None, when=None):
     run(
         Q.RECORD_COOK,
-        {"uid": uid, "rid": rid, "eid": uuid.uuid4().hex, "date": today().isoformat(), "stars": stars, "people": people or []},
+        {
+            "uid": uid, "rid": rid, "eid": uuid.uuid4().hex, "date": (when or today()).isoformat(),
+            "stars": stars, "people": people or [],
+        },
     )
     if stars:
         rate(uid, rid, stars)

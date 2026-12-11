@@ -146,4 +146,7 @@ OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
 
 # Relate embedded graph store (single-file mode). See README "How we use Relate".
-RELATE_STORE_PATH = os.getenv("RELATE_STORE_PATH", str(BASE_DIR / "data" / "kitchen.rl"))
+# Relative paths are resolved against backend/.
+RELATE_STORE_PATH = os.getenv("RELATE_STORE_PATH", "data/kitchen.rl")
+if not os.path.isabs(RELATE_STORE_PATH):
+    RELATE_STORE_PATH = str(BASE_DIR / RELATE_STORE_PATH)

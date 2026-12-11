@@ -6,6 +6,7 @@ export function amountText(product, t) {
 
 export function nutritionText(nutrition) {
   if (!nutrition) return "";
+  if (nutrition.protein === null || nutrition.protein === undefined) return `${nutrition.calories} kcal`;
   return `${nutrition.calories} kcal | P ${nutrition.protein}g | F ${nutrition.fat}g | C ${nutrition.carbs}g`;
 }
 

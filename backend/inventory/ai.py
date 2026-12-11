@@ -132,6 +132,7 @@ RECIPES_SCHEMA = {
 
 _RULES = """Rules:
 - Suggest real, familiar home dishes people actually cook (soups, pastas, stir-fries, omelettes, salads, bakes, plov, syrniki and similar). No odd fusion just to use everything up.
+- If there is a USER WISH, at least two recipes must clearly follow it (dish type, mood or meal).
 - Use the products marked [USE FIRST] first. A recipe may use only a subset of what is at home.
 - NEVER use any ingredient listed under NEVER USE, and respect every diet and dislike. If a classic dish needs a forbidden ingredient, use a safe substitute from the graph.
 - Prefer ingredients that are at home or staples. You may add a few common missing ingredients.

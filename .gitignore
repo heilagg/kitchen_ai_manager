@@ -12,3 +12,4 @@ _to_delete/
 .claude/
 **/.DS_Store
 *.sqlite3
+backend/data/personal*.rl

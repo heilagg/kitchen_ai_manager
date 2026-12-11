@@ -1,43 +1,64 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, BarChart3, ChefHat, LogOut, Shield } from "lucide-react";
 import ProductTable from "./ProductTable";
-import RecipeGrid from "./RecipeGrid";
+import CookPanel from "./CookPanel";
 import RecipeDetailModal from "./RecipeDetailModal";
+import CookDialog from "./CookDialog";
+import PeoplePanel from "./PeoplePanel";
+import MyRecipes from "./MyRecipes";
+import GraphCard from "./GraphCard";
+
+const EMPTY_PRODUCT = { id: null, name: "", quantity: "", unit: "none", expiration_date: "" };
 
 export default function Dashboard({ api, t, language, changeLanguage, onLogout, onOpenAdmin }) {
   const [products, setProducts] = useState([]);
-  const [recipes, setRecipes] = useState([]);
-  const [selectedRecipe, setSelectedRecipe] = useState(null);
-  const [recipeLoading, setRecipeLoading] = useState(false);
   const [dashboard, setDashboard] = useState(null);
-  const [profile, setProfile] = useState({ email: "", diet: "", allergies: "" });
+  const [people, setPeople] = useState([]);
+  const [vocab, setVocab] = useState({ allergens: [], diets: [], ingredients: [] });
+  const [graphStats, setGraphStats] = useState(null);
+  const [myRecipes, setMyRecipes] = useState([]);
+  const [selectedPeople, setSelectedPeople] = useState([]);
+  const [maxMinutes, setMaxMinutes] = useState("");
+  const [wish, setWish] = useState("");
+  const [result, setResult] = useState(null);
+  const [recipeLoading, setRecipeLoading] = useState(false);
+  const [selectedRecipe, setSelectedRecipe] = useState(null);
+  const [cooking, setCooking] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [savedRids, setSavedRids] = useState({});
   const [message, setMessage] = useState("");
-  const [productForm, setProductForm] = useState({
-    id: null,
-    name: "",
-    quantity: "",
-    unit: "none",
-    expiration_date: "",
-  });
+  const [productForm, setProductForm] = useState(EMPTY_PRODUCT);
 
-  async function loadData() {
-    const [productData, dashboardData, profileData] = await Promise.all([
-      api("/products/"),
-      api("/dashboard/"),
-      api("/profile/"),
-    ]);
+  async function loadProducts() {
+    const [productData, dashboardData] = await Promise.all([api("/products/"), api("/dashboard/")]);
     setProducts(productData);
     setDashboard(dashboardData);
-    setProfile(profileData);
+  }
+
+  async function loadGraph() {
+    const [peopleData, statsData, mine] = await Promise.all([
+      api("/people/"),
+      api("/graph/stats/"),
+      api("/recipes/mine/"),
+    ]);
+    setPeople(peopleData);
+    setGraphStats(statsData);
+    setMyRecipes(mine);
+    setSelectedPeople((current) => {
+      const valid = current.filter((pid) => peopleData.some((p) => p.pid === pid));
+      return valid.length ? valid : peopleData.filter((p) => p.is_self).map((p) => p.pid);
+    });
   }
 
   useEffect(() => {
-    loadData().catch((error) => setMessage(error.message));
+    loadProducts().catch((error) => setMessage(error.message));
+    loadGraph().catch((error) => setMessage(`${t.graphError}: ${error.message}`));
+    api("/graph/vocab/").then(setVocab).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    setRecipes([]);
+    setResult(null);
     setSelectedRecipe(null);
   }, [language]);
 
@@ -51,15 +72,15 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         quantity: productForm.quantity === "" ? null : Number(productForm.quantity),
         unit: productForm.unit || "none",
         expiration_date: productForm.expiration_date || null,
+        ...(isEditing ? {} : { status: "active" }),
       };
       await api(isEditing ? `/products/${productForm.id}/` : "/products/", {
         method: isEditing ? "PUT" : "POST",
         body: JSON.stringify(payload),
       });
-      setProductForm({ id: null, name: "", quantity: "", unit: "none", expiration_date: "" });
-      setRecipes([]);
-      setSelectedRecipe(null);
-      await loadData();
+      setProductForm(EMPTY_PRODUCT);
+      await loadProducts();
+      loadGraph().catch(() => {});
     } catch (error) {
       setMessage(error.message);
     }
@@ -67,26 +88,20 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
 
   async function deleteProduct(id) {
     await api(`/products/${id}/`, { method: "DELETE" });
-    await loadData();
+    await loadProducts();
+    loadGraph().catch(() => {});
   }
 
-  async function saveProfile(event) {
-    event.preventDefault();
-    const updated = await api("/profile/", {
-      method: "PUT",
-      body: JSON.stringify(profile),
-    });
-    setProfile(updated);
-    setMessage(t.profileUpdated);
-  }
-
-  async function generateAiRecipes() {
+  async function generate() {
     setRecipeLoading(true);
     setMessage("");
     setSelectedRecipe(null);
     try {
-      const data = await api(`/recipes/?lang=${language}`);
-      setRecipes(data);
+      const data = await api("/recipes/generate/", {
+        method: "POST",
+        body: JSON.stringify({ people: selectedPeople, max_minutes: maxMinutes || null, wish, lang: language }),
+      });
+      setResult(data);
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -94,11 +109,72 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
     }
   }
 
+  function rememberRid(recipe, rid) {
+    const update = (r) => (r.id === recipe.id ? { ...r, rid } : r);
+    setResult((current) => (current ? { ...current, recipes: current.recipes.map(update) } : current));
+    setSelectedRecipe((current) => (current && current.id === recipe.id ? { ...current, rid } : current));
+  }
+
+  async function confirmCooked({ deductions, stars }) {
+    setBusy(true);
+    try {
+      const names = people.filter((p) => selectedPeople.includes(p.pid)).map((p) => p.name);
+      const data = await api("/recipes/cook/", {
+        method: "POST",
+        body: JSON.stringify({ recipe: cooking, deductions, stars, people: names }),
+      });
+      rememberRid(cooking, data.rid);
+      setCooking(null);
+      setSelectedRecipe(null);
+      setMessage(t.cookedDone);
+      await loadProducts();
+      await loadGraph();
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveRecipe(recipe) {
+    try {
+      const data = await api("/recipes/save/", { method: "POST", body: JSON.stringify({ recipe }) });
+      setSavedRids({ ...savedRids, [recipe.id]: data.rid });
+      rememberRid(recipe, data.rid);
+      loadGraph().catch(() => {});
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
+  async function rejectRecipe(recipe) {
+    try {
+      await api("/recipes/reject/", { method: "POST", body: JSON.stringify({ recipe }) });
+      setResult((current) => current && { ...current, recipes: current.recipes.filter((r) => r.id !== recipe.id) });
+      setSelectedRecipe(null);
+      setMessage(t.rememberedNotForMe);
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
+  async function repeatRecipe(rid) {
+    try {
+      const recipe = await api("/recipes/repeat/", {
+        method: "POST",
+        body: JSON.stringify({ rid, people: selectedPeople, lang: language }),
+      });
+      setSelectedRecipe(recipe);
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
   const sortedProducts = useMemo(
     () =>
-      [...products].sort((a, b) =>
-        (a.expiration_date || "9999-12-31").localeCompare(b.expiration_date || "9999-12-31")
-      ),
+      products
+        .filter((p) => p.status !== "used")
+        .sort((a, b) => (a.expiration_date || "9999-12-31").localeCompare(b.expiration_date || "9999-12-31")),
     [products]
   );
 
@@ -136,7 +212,7 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         <article>
           <BarChart3 size={22} />
           <span>{t.totalProducts}</span>
-          <strong>{dashboard?.total_products || 0}</strong>
+          <strong>{sortedProducts.length}</strong>
         </article>
         <article>
           <AlertTriangle size={22} />
@@ -145,10 +221,27 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         </article>
         <article>
           <ChefHat size={22} />
-          <span>{t.recipeMatches}</span>
-          <strong>{recipes.length}</strong>
+          <span>{t.myRecipes}</span>
+          <strong>{myRecipes.length}</strong>
         </article>
       </section>
+
+      <CookPanel
+        t={t}
+        people={people}
+        selectedPeople={selectedPeople}
+        setSelectedPeople={setSelectedPeople}
+        maxMinutes={maxMinutes}
+        setMaxMinutes={setMaxMinutes}
+        wish={wish}
+        setWish={setWish}
+        result={result}
+        loading={recipeLoading}
+        onGenerate={generate}
+        onSelect={setSelectedRecipe}
+      />
+
+      {message && <p className="message">{message}</p>}
 
       <section className="layout">
         <ProductTable
@@ -160,48 +253,39 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
           onDelete={deleteProduct}
         />
 
-        <aside className="panel">
-          <h2>{t.profile}</h2>
-          <form className="form-grid" onSubmit={saveProfile}>
-            <input
-              placeholder={t.email}
-              type="email"
-              value={profile.email || ""}
-              onChange={(event) => setProfile({ ...profile, email: event.target.value })}
-            />
-            <input
-              placeholder={t.diet}
-              value={profile.diet || ""}
-              onChange={(event) => setProfile({ ...profile, diet: event.target.value })}
-            />
-            <textarea
-              placeholder={t.allergies}
-              value={profile.allergies || ""}
-              onChange={(event) => setProfile({ ...profile, allergies: event.target.value })}
-            />
-            <button type="submit">{t.saveProfile}</button>
-          </form>
-
+        <aside className="panel side-panel">
+          <PeoplePanel
+            t={t}
+            api={api}
+            people={people}
+            vocab={vocab}
+            onChanged={() => loadGraph().catch((error) => setMessage(error.message))}
+            setMessage={setMessage}
+          />
           <h2>{t.useFirst}</h2>
           <ul className="simple-list">
             {(dashboard?.use_first || []).map((product) => (
               <li key={product.id}>{product.name} {t.expiresOn} {product.expiration_date}</li>
             ))}
           </ul>
+          <GraphCard t={t} stats={graphStats} />
         </aside>
       </section>
 
-      <RecipeGrid
+      <MyRecipes t={t} recipes={myRecipes} onRepeat={repeatRecipe} />
+
+      <RecipeDetailModal
         t={t}
-        recipes={recipes}
-        recipeLoading={recipeLoading}
-        onGenerate={generateAiRecipes}
-        onSelect={setSelectedRecipe}
+        recipe={selectedRecipe}
+        savedRid={selectedRecipe ? savedRids[selectedRecipe.id] : null}
+        onClose={() => setSelectedRecipe(null)}
+        onCook={(recipe) => setCooking(recipe)}
+        onSave={saveRecipe}
+        onReject={rejectRecipe}
       />
-
-      <RecipeDetailModal t={t} recipe={selectedRecipe} onClose={() => setSelectedRecipe(null)} />
-
-      {message && <p className="message">{message}</p>}
+      {cooking && (
+        <CookDialog t={t} recipe={cooking} busy={busy} onCancel={() => setCooking(null)} onConfirm={confirmCooked} />
+      )}
     </main>
   );
 }

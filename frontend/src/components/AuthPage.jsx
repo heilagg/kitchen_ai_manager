@@ -25,7 +25,7 @@ export default function AuthPage({ auth, language, changeLanguage, t }) {
         <div className="brand">
           <Salad size={34} />
           <div>
-            <h1>Smart Food Inventory System</h1>
+            <h1>{t.title}</h1>
             <p>{t.authSubtitle}</p>
           </div>
         </div>

@@ -420,3 +420,10 @@ DETACH DELETE n
 """
 
 RESET_USER_RECIPES = "MATCH (r:Recipe) WHERE r.owner_id IS NOT NULL DETACH DELETE r"
+
+# Remove everything one user owns in the graph (used by seed_demo to rebuild the demo user).
+RESET_ONE_USER = """
+MATCH (n)
+WHERE n.user_id = $uid OR n.owner_id = $uid
+DETACH DELETE n
+"""

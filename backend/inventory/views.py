@@ -102,7 +102,7 @@ def logout_view(request):
 def dashboard_view(request):
     today = timezone.localdate()
     soon = today + timezone.timedelta(days=3)
-    products = Product.objects.filter(user=request.user)
+    products = Product.objects.filter(user=request.user).exclude(status="used")
     expiring_products = products.filter(
         expiration_date__isnull=False,
         expiration_date__lte=soon,

@@ -43,9 +43,16 @@ def generate(user, pids=None, max_minutes=None, wish="", language="en", count=3)
     if not recipes:
         mode = "offline"
         recipes = S.offline_recommendations(ctx, language=language, count=count)
+    else:
+        # Add one familiar recipe straight from the graph next to the AI ideas.
+        ai_titles = {r.get("title", "").lower() for r in recipes}
+        for extra in S.offline_recommendations(ctx, language=language, count=2):
+            if extra["title"].lower() not in ai_titles:
+                recipes.append(extra)
+                break
 
-    order = {"safe": 0, "fixed": 1, "warning": 2, "blocked": 3}
-    recipes.sort(key=lambda r: order.get(r["graph"]["status"], 9))
+    # Blocked recipes go last; otherwise keep the AI's order with the graph classic at the end.
+    recipes.sort(key=lambda r: r["graph"]["status"] == "blocked")
     return {
         "mode": mode,
         "notice": notice,
