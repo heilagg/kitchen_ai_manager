@@ -312,6 +312,45 @@ class FilterTests(GraphTestCase):
 
 
 @override_settings(OPENAI_API_KEY="")
+class ServingsTests(GraphTestCase):
+    def test_scaling_updates_amounts_and_at_home_status_without_ai(self):
+        self.add_product("Eggs", 4, "pcs", 5)
+        self.add_product("Spinach", 400, "g", 5)
+        recipe = self.client.post("/recipes/repeat/", {"rid": "seed:spinach_scramble"}, format="json").data
+        self.assertEqual(recipe["servings"], 2)
+        eggs = next(i for i in recipe["ingredients"] if i["graph_name"] == "Eggs")
+        self.assertEqual((eggs["availability"], eggs["piece_g"]), ("have", 55))
+        with patch("inventory.ai.generate_recipes") as mock_generate:
+            bigger = self.client.post("/recipes/scale/", {"recipe": recipe, "servings": 6}, format="json").data
+            mock_generate.assert_not_called()
+        eggs = next(i for i in bigger["ingredients"] if i["graph_name"] == "Eggs")
+        self.assertEqual(eggs["amount_g"], 660)
+        self.assertEqual(eggs["availability"], "low")  # 4 eggs at home, 12 needed
+        self.assertEqual(bigger["cook_time_minutes"], recipe["cook_time_minutes"])
+        self.assertEqual(bigger["nutrition_per_serving"], recipe["nutrition_per_serving"])
+        spinach = next(i for i in bigger["ingredients"] if i["graph_name"] == "Spinach")
+        self.assertEqual(spinach["deduct"][0]["amount"], 400)  # takes all there is
+        # scaling back from the base values does not accumulate rounding
+        back = self.client.post("/recipes/scale/", {"recipe": bigger, "servings": 2}, format="json").data
+        self.assertEqual(next(i for i in back["ingredients"] if i["graph_name"] == "Eggs")["amount_g"], 220)
+        one = self.client.post("/recipes/scale/", {"recipe": back, "servings": 1}, format="json").data
+        eggs = next(i for i in one["ingredients"] if i["graph_name"] == "Eggs")
+        self.assertEqual((eggs["amount_g"], eggs["availability"], eggs["deduct"][0]["amount"]), (110, "have", 2))
+        self.assertEqual(self.client.post("/recipes/scale/", {"recipe": one, "servings": 21}, format="json").status_code, 400)
+
+    def test_fixed_recipe_stays_fixed_after_scaling(self):
+        self.add_product("Sunflower seeds", 100, "g", 30)
+        friend = self.add_friend_with_nut_allergy()
+        pids = [S.self_pid(self.user.id), friend["pid"]]
+        recipe = self.client.post("/recipes/repeat/", {"rid": "seed:pesto_pasta", "people": pids}, format="json").data
+        self.assertEqual(recipe["graph"]["status"], "fixed")
+        scaled = self.client.post("/recipes/scale/", {"recipe": recipe, "servings": 4, "people": pids}, format="json").data
+        self.assertEqual(scaled["graph"]["status"], "fixed")
+        self.assertTrue(scaled["graph"]["fixes"])
+        self.assertNotIn("Pine nuts", [i["graph_name"] for i in scaled["ingredients"]])
+
+
+@override_settings(OPENAI_API_KEY="")
 class CookedItTests(GraphTestCase):
     def test_cooking_deducts_products_and_remembers(self):
         pasta = self.add_product("Pasta", 500, "g", 60)

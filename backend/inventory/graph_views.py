@@ -136,6 +136,20 @@ def plan_view(request):
     return Response(result)
 
 
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def scale_view(request):
+    """{recipe, servings: 1-20, people} -> the recipe with scaled amounts and fresh at-home statuses."""
+    recipe = request.data.get("recipe")
+    if not isinstance(recipe, dict) or not isinstance(recipe.get("ingredients"), list):
+        raise ValueError("recipe is required.")
+    servings = _int_or_none(request.data.get("servings"))
+    if not servings or servings > S.MAX_SERVINGS:
+        raise ValueError(f"servings must be 1-{S.MAX_SERVINGS}.")
+    return Response(S.rescale(request.user, recipe, servings, request.data.get("people") or []))
+
+
 def _owned_rid(user, rid):
     if not rid or not S.recipe_by_rid(user.id, rid):
         raise LookupError("Recipe not found.")

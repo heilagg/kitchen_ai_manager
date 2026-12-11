@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, BarChart3, ChefHat, LogOut, Shield } from "lucide-react";
 import ProductTable from "./ProductTable";
 import CookPanel from "./CookPanel";
@@ -11,6 +11,7 @@ import ShoppingPanel from "./ShoppingPanel";
 import UseToday from "./UseToday";
 import CookingMode from "./CookingMode";
 import { fmt } from "../i18n";
+import { clampServings, scaleLocal } from "../servings";
 
 const EMPTY_PRODUCT = { id: null, name: "", quantity: "", unit: "none", expiration_date: "" };
 
@@ -39,6 +40,39 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
   const [cookMode, setCookMode] = useState(null);
   const [plan, setPlan] = useState(null);
   const [planning, setPlanning] = useState(false);
+
+  const scaleTimer = useRef(null);
+
+  // Servings: scale instantly on screen, then let the backend re-check what is at home (no AI call).
+  function rescale(recipe, servings, setter) {
+    const local = scaleLocal(recipe, servings);
+    setter(local);
+    clearTimeout(scaleTimer.current);
+    scaleTimer.current = setTimeout(async () => {
+      try {
+        const data = await api("/recipes/scale/", {
+          method: "POST",
+          body: JSON.stringify({ recipe: { ...local, _pending: undefined }, servings: local.servings, people: selectedPeople }),
+        });
+        setter((current) =>
+          current && current.id === local.id && current.servings === local.servings
+            ? { ...data, plan: local.plan, _pending: false }
+            : current
+        );
+      } catch (error) {
+        setter((current) => (current && current.id === local.id ? { ...current, _pending: false } : current));
+        setMessage(error.message);
+      }
+    }, 350);
+  }
+
+  // Default servings: the planned portions, else the number of people at the table.
+  function openRecipe(recipe) {
+    if (!recipe) return setSelectedRecipe(null);
+    const wanted = clampServings(recipe.plan?.servings || selectedPeople.length || 1);
+    if (Number(recipe.servings) === wanted || !recipe.ingredients?.length) return setSelectedRecipe(recipe);
+    rescale(recipe, wanted, setSelectedRecipe);
+  }
 
   async function loadProducts() {
     const [productData, dashboardData] = await Promise.all([api("/products/"), api("/dashboard/")]);
@@ -236,7 +270,7 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         method: "POST",
         body: JSON.stringify({ rid, people: selectedPeople, lang: language }),
       });
-      setSelectedRecipe(recipe);
+      openRecipe(recipe);
     } catch (error) {
       setMessage(error.message);
     }
@@ -298,7 +332,7 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         </article>
       </section>
 
-      <UseToday t={t} data={today} onSelect={setSelectedRecipe} />
+      <UseToday t={t} data={today} onSelect={openRecipe} />
 
       <CookPanel
         t={t}
@@ -315,7 +349,7 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         result={result}
         loading={recipeLoading}
         onGenerate={() => generate(false)}
-        onSelect={setSelectedRecipe}
+        onSelect={openRecipe}
         plan={plan}
         planning={planning}
         onPlan={makePlan}
@@ -388,12 +422,14 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         onReject={rejectRecipe}
         onShop={addMissingToShopping}
         onCookMode={(recipe) => setCookMode(recipe)}
+        onServings={(n) => rescale(selectedRecipe, n, setSelectedRecipe)}
       />
       {cookMode && (
         <CookingMode
           t={t}
           recipe={cookMode}
           onClose={() => setCookMode(null)}
+          onServings={(n) => rescale(cookMode, n, setCookMode)}
           onCooked={(recipe) => {
             setCookMode(null);
             setCooking(recipe);

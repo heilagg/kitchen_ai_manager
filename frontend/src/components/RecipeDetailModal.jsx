@@ -4,6 +4,8 @@ import GraphBadge from "./GraphBadge";
 import { WhyPanel } from "./GraphPath";
 import { fmt } from "../i18n";
 import { nutritionText } from "../utils";
+import { amountDisplay, totals } from "../servings";
+import ServingsStepper from "./ServingsStepper";
 
 function availabilityText(t, item) {
   switch (item.availability) {
@@ -22,11 +24,13 @@ function availabilityText(t, item) {
   }
 }
 
-export default function RecipeDetailModal({ t, recipe, onClose, onCook, onSave, onReject, onShop, onCookMode, savedRid }) {
+export default function RecipeDetailModal({ t, recipe, onClose, onCook, onSave, onReject, onShop, onCookMode, onServings, savedRid }) {
   const [showWhy, setShowWhy] = useState(true);
   if (!recipe) return null;
   const blocked = recipe.graph?.status === "blocked";
   const isSaved = Boolean(savedRid);
+  const pending = Boolean(recipe._pending);
+  const sum = totals(recipe);
 
   return (
     <section className="modal-backdrop" onClick={onClose}>
@@ -37,9 +41,23 @@ export default function RecipeDetailModal({ t, recipe, onClose, onCook, onSave, 
         <div className="recipe-meta">
           <span><Clock size={15} /> {recipe.cook_time_minutes} {t.min}</span>
           <span>{recipe.difficulty}</span>
-          <span>{recipe.servings} {t.servings}</span>
           {recipe.serving_weight_g ? <span>{recipe.serving_weight_g} {t.gPerServing}</span> : null}
         </div>
+        {recipe.plan && (
+          <p className="plan-note">
+            {fmt(t.planCookedOn, { day: recipe.plan.cook_day })} · {t.planEats}: {recipe.plan.meals_text}
+            {recipe.plan.keeps_until ? ` · ${fmt(t.planKeepsUntil, { day: recipe.plan.keeps_until })}` : ""}
+          </p>
+        )}
+        {onServings && (
+          <div className="servings-row">
+            <ServingsStepper t={t} value={recipe.servings} onChange={onServings} busy={pending} />
+            <small className="muted">
+              {fmt(t.totalDish, { g: sum.weight })}{sum.kcal ? ` · ${sum.kcal} kcal` : ""}
+              {pending ? ` · ${t.checkingHome}` : ""}
+            </small>
+          </div>
+        )}
         {recipe.nutrition_per_serving?.calories && (
           <div className="nutrition-grid">
             {recipe.nutrition_per_100g && (
@@ -60,14 +78,14 @@ export default function RecipeDetailModal({ t, recipe, onClose, onCook, onSave, 
         )}
 
         <div className="detail-actions">
-          <button onClick={() => onCook(recipe)} disabled={blocked}>
+          <button onClick={() => onCook(recipe)} disabled={blocked || pending}>
             <CookingPot size={17} /> {t.cookedIt}
           </button>
           <button className="secondary" onClick={() => onSave(recipe)} disabled={blocked || isSaved}>
             {isSaved ? <BookmarkCheck size={17} /> : <Bookmark size={17} />} {isSaved ? t.saved : t.save}
           </button>
           {recipe.ingredients.some((i) => ["buy", "low"].includes(i.availability) && !i.optional) && (
-            <button className="secondary" onClick={() => onShop(recipe)}>
+            <button className="secondary" onClick={() => onShop(recipe)} disabled={pending}>
               <ListPlus size={17} /> {t.addMissing}
             </button>
           )}
@@ -93,7 +111,7 @@ export default function RecipeDetailModal({ t, recipe, onClose, onCook, onSave, 
                 {item.name}
                 {item.replaced && <s> {item.replaced}</s>}
               </span>
-              <span className="ing-amount">{item.amount}</span>
+              <span className="ing-amount">{amountDisplay(item, t)}</span>
               <span className="ing-avail">{availabilityText(t, item)}</span>
             </li>
           ))}

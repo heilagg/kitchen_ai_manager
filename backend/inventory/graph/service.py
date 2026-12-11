@@ -662,6 +662,7 @@ def _availability(kitchen, items):
         products = kitchen.by_ingredient.get(g, []) if g else []
         item["deduct"] = []
         item.pop("substitute", None)
+        item["piece_g"] = (kitchen.ingredients.get(g) or {}).get("piece_g") if g else None
         if products:
             known = [p["grams"] for p in products if p["grams"] is not None]
             have = sum(known)
@@ -1037,3 +1038,44 @@ def use_today(user, language="en", count=2):
         ],
         "ideas": ideas,
     }
+
+
+# ---------------------------------------------------------------- servings
+MAX_SERVINGS = 20
+
+
+def scale_recipe(recipe, servings):
+    """Scale ingredient amounts to ``servings`` from the recipe's original (base) amounts.
+
+    Cooking time and nutrition per serving do not change. Base values are kept on the recipe so
+    scaling 2 -> 5 -> 3 never accumulates rounding.
+    """
+    servings = max(1, min(MAX_SERVINGS, int(servings)))
+    base_servings = int(recipe.get("base_servings") or recipe.get("servings") or 0) or 2
+    recipe["base_servings"] = base_servings
+    factor = servings / base_servings
+    for item in recipe.get("ingredients", []):
+        if item.get("base_amount_g") is None:
+            item["base_amount_g"] = float(item.get("amount_g") or 0)
+            item["base_amount"] = item.get("amount") or ""
+        base = float(item["base_amount_g"] or 0)
+        item["amount_g"] = round(base * factor, 1)
+        item["amount"] = amount_text(item["amount_g"], item.get("piece_g")) if base else item.get("base_amount", "")
+    recipe["servings"] = servings
+    return recipe
+
+
+def rescale(user, recipe, servings, pids):
+    """Scale and re-check what is at home (no AI call). Keeps the graph fixes and status."""
+    ensure_user(user)
+    valid = {p["pid"] for p in list_people(user.id)}
+    pids = [pid for pid in (pids or []) if pid in valid] or [self_pid(user.id)]
+    ctx = build_context(user, pids)
+    before = (recipe.get("graph") or {}).get("status")
+    recipe = scale_recipe(recipe, servings)
+    recipe, conflicts = validate_recipe(ctx, recipe)
+    if not conflicts and before == "fixed":
+        recipe["graph"]["status"] = "fixed"
+    elif conflicts:
+        finalize(ctx, recipe, conflicts)
+    return recipe

@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Pause, Play, Timer, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, ListChecks, Pause, Play, Timer, X } from "lucide-react";
+import ServingsStepper from "./ServingsStepper";
+import { amountDisplay } from "../servings";
 
 // "10 minutes", "3-4 min", "1 hour", "25 мин", "2 часа" -> seconds (upper bound of a range)
 export function findTimer(step) {
@@ -32,7 +34,8 @@ function beep() {
   if (navigator.vibrate) navigator.vibrate([300, 150, 300]);
 }
 
-export default function CookingMode({ t, recipe, onClose, onCooked }) {
+export default function CookingMode({ t, recipe, onClose, onCooked, onServings }) {
+  const [showIngredients, setShowIngredients] = useState(false);
   const steps = recipe.detailed_steps || [];
   const [index, setIndex] = useState(0);
   const [left, setLeft] = useState(null);
@@ -85,6 +88,19 @@ export default function CookingMode({ t, recipe, onClose, onCooked }) {
         <strong>{recipe.title}</strong>
         <button className="icon-only secondary" onClick={onClose}><X size={20} /></button>
       </header>
+      <div className="cooking-tools">
+        {onServings && <ServingsStepper t={t} value={recipe.servings} onChange={onServings} busy={recipe._pending} />}
+        <button className="secondary" onClick={() => setShowIngredients(!showIngredients)}>
+          <ListChecks size={18} /> {t.ingredients}
+        </button>
+      </div>
+      {showIngredients && (
+        <ul className="cooking-ingredients">
+          {recipe.ingredients.map((item, i) => (
+            <li key={`${item.name}-${i}`}><span>{item.name}</span><strong>{amountDisplay(item, t)}</strong></li>
+          ))}
+        </ul>
+      )}
       <div className="cooking-progress">
         {steps.map((_, i) => <span key={i} className={i <= index ? "done" : ""} />)}
       </div>
@@ -108,7 +124,7 @@ export default function CookingMode({ t, recipe, onClose, onCooked }) {
         {index < steps.length - 1 ? (
           <button onClick={() => setIndex(index + 1)}>{t.next} <ChevronRight size={22} /></button>
         ) : (
-          <button onClick={() => onCooked(recipe)}>{t.cookedIt}</button>
+          <button onClick={() => onCooked(recipe)} disabled={recipe._pending}>{t.cookedIt}</button>
         )}
       </footer>
     </section>
