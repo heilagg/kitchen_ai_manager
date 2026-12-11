@@ -239,6 +239,14 @@ cd frontend && npm install && npm run dev
 
 ---
 
+## Troubleshooting
+
+- **Login fails with "Load failed" (or "Failed to fetch").** The browser cannot reach the backend, almost always for one of two reasons:
+  - **Port 5173 was busy** and Vite moved to 5174. The backend only allows `http://localhost:5173` and `http://127.0.0.1:5173` (CORS), so the request is blocked. `scripts/demo.sh` now starts Vite with `--strictPort` and stops with a clear message if 5173 or 8000 is taken. Free the port (`lsof -nP -iTCP:5173 -sTCP:LISTEN`, then `kill <PID>`) or add your port to `CORS_ALLOWED_ORIGINS` in `backend/.env`.
+  - **`VITE_API_URL` points somewhere else.** `frontend/.env.local` (not in git) overrides the default `http://localhost:8000` when you run `npm run dev` by hand. `scripts/demo.sh` passes its own `VITE_API_URL` (it wins over `.env` files) and warns when `.env.local` says something different. Check that the URL matches where `runserver` listens.
+- **"storage locked" when running `seed_graph`, `seed_demo` or `sync_graph`.** Relate allows one writer per store file: stop the server first.
+- **Recipes come "from the graph" only.** There is no `OPENAI_API_KEY` in `backend/.env` (or the API failed); the app runs in offline graph mode on purpose.
+
 ## Explore the store without the app
 
 Stop the server first (Relate allows one writer per file), then:

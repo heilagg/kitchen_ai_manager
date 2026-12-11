@@ -40,6 +40,43 @@ echo "==> Frontend: dependencies"
 cd "$ROOT/frontend"
 [ -d node_modules ] || npm install --silent
 
+# The backend only allows the frontend at port 5173 (CORS). If Vite silently moved to 5174,
+# login would fail with "Load failed", so both ports must be free and Vite must not move.
+port_busy() {
+  "$ROOT/backend/.venv/bin/python" - "$1" <<'PY'
+import socket, sys
+s = socket.socket()
+try:
+    s.bind(("127.0.0.1", int(sys.argv[1])))
+except OSError:
+    sys.exit(0)
+finally:
+    s.close()
+sys.exit(1)
+PY
+}
+for PORT in 8000 5173; do
+  if port_busy "$PORT"; then
+    echo
+    echo "ERROR: port $PORT is already in use (another FridgeGraph or Vite/Django server?)."
+    echo "       Stop it first, for example:  lsof -nP -iTCP:$PORT -sTCP:LISTEN   then   kill <PID>"
+    exit 1
+  fi
+done
+
+API_URL="${VITE_API_URL:-http://localhost:8000}"
+# Our VITE_API_URL is exported to Vite and wins over .env files; still warn so nobody is surprised
+# when running "npm run dev" by hand later.
+for ENV_FILE in "$ROOT/frontend/.env.local" "$ROOT/frontend/.env"; do
+  if [ -f "$ENV_FILE" ]; then
+    FILE_URL="$(grep -E '^VITE_API_URL=' "$ENV_FILE" | tail -1 | cut -d= -f2- | tr -d '"'"'"' ')"
+    if [ -n "$FILE_URL" ] && [ "$FILE_URL" != "$API_URL" ]; then
+      echo "WARNING: $(basename "$ENV_FILE") sets VITE_API_URL=$FILE_URL; this demo uses $API_URL."
+      echo "         (Plain 'npm run dev' would use $FILE_URL. Fix or remove that line if login fails.)"
+    fi
+  fi
+done
+
 echo
 echo "Open http://localhost:5173 and log in as demo / demo12345"
 echo "Press Ctrl+C to stop both servers."
@@ -50,4 +87,4 @@ cd "$ROOT/backend"
 BACKEND_PID=$!
 trap 'kill $BACKEND_PID 2>/dev/null || true' EXIT INT TERM
 cd "$ROOT/frontend"
-VITE_API_URL="${VITE_API_URL:-http://localhost:8000}" npm run dev -- --host 127.0.0.1 --port 5173
+VITE_API_URL="$API_URL" npm run dev -- --host 127.0.0.1 --port 5173 --strictPort
