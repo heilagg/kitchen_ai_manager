@@ -72,16 +72,30 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "smart_food.wsgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.postgresql",
-        "NAME": os.getenv("POSTGRES_DB", "smart_food_db"),
-        "USER": os.getenv("POSTGRES_USER", "postgres"),
-        "PASSWORD": os.getenv("POSTGRES_PASSWORD", "postgres"),
-        "HOST": os.getenv("POSTGRES_HOST", "localhost"),
-        "PORT": os.getenv("POSTGRES_PORT", "5432"),
+# Postgres when any POSTGRES_* variable is set (or DB_ENGINE=postgres), otherwise SQLite,
+# so the project runs without Docker. DB_ENGINE=sqlite forces SQLite.
+_db_engine = os.getenv("DB_ENGINE", "").lower()
+_use_postgres = _db_engine == "postgres" or (
+    _db_engine != "sqlite" and any(key.startswith("POSTGRES_") for key in os.environ)
+)
+if _use_postgres:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": os.getenv("POSTGRES_DB", "smart_food_db"),
+            "USER": os.getenv("POSTGRES_USER", "postgres"),
+            "PASSWORD": os.getenv("POSTGRES_PASSWORD", "postgres"),
+            "HOST": os.getenv("POSTGRES_HOST", "localhost"),
+            "PORT": os.getenv("POSTGRES_PORT", "5432"),
+        }
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": os.getenv("SQLITE_PATH", str(BASE_DIR / "db.sqlite3")),
+        }
+    }
 
 AUTH_PASSWORD_VALIDATORS = [
     {
@@ -119,7 +133,7 @@ REST_FRAMEWORK = {
         "rest_framework.permissions.IsAuthenticated",
     ),
     "DEFAULT_THROTTLE_RATES": {
-        "recipes": os.getenv("RECIPE_THROTTLE_RATE", "10/hour"),
+        "recipes": os.getenv("RECIPE_THROTTLE_RATE", "60/hour"),
     },
 }
 
@@ -130,3 +144,6 @@ SIMPLE_JWT = {
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+
+# Relate embedded graph store (single-file mode). See README "How we use Relate".
+RELATE_STORE_PATH = os.getenv("RELATE_STORE_PATH", str(BASE_DIR / "data" / "kitchen.rl"))

@@ -1,0 +1,40 @@
+# Hackathon plan: Relate by Neo4j (deadline 2026-12-11 18:00 PST)
+
+Branch: `relate-hackathon`. A new Claude Code session should continue from the first unchecked phase.
+
+## Phases (Part A)
+
+- [x] 1. Prep: `.gitignore`, "Sync local changes" commit on `main`, branch, Relate API study
+- [ ] 2. Graph layer (`backend/inventory/graph/`), model, `seed_graph`, product sync (signals + `sync_graph`)
+- [ ] 3. Backend: context subgraph, validation, offline fallback, tests
+- [ ] 4. Frontend: people picker, wishes, badges, "Why?" paths
+- [ ] 5. "I cooked this", save / not for me / rating, people and allergies
+- [ ] 6. `seed_demo`, store committed, explore script, SQLite fallback, one-command demo, clean-clone check
+- [ ] 7. README, DEVPOST.md, VIDEO_SCRIPT.md, SUBMIT_CHECKLIST.md
+
+Part B starts only after Part A is committed and pushed.
+
+## Relate API (verified with relate-db 1.6.0 in backend/.venv)
+
+- `pip install relate-db==1.6.0`, `import relate`.
+- `relate.connect("path/file.rl")` opens (creates) a **single-file store**; any other path is a directory store; `":memory:"` is in-memory.
+- `conn.execute(cypher, params_dict)` returns a cursor; rows are `relate.Record` (dict subclass). Autocommit by default; `conn.autocommit=False` + `conn.commit()/rollback()` for explicit transactions.
+- `conn.flush()` checkpoints, `conn.close()` checkpoints and closes. WAL with fsync per commit (durability "full").
+- Works: `MERGE ... ON CREATE SET`, `UNWIND`, `OPTIONAL MATCH`, `collect({map})`, list comprehensions `[n IN nodes(p) | n.name]`, `any()`, variable-length paths, `shortestPath`, `CALL {}` subqueries, `CREATE CONSTRAINT/INDEX IF NOT EXISTS`, `DETACH DELETE`.
+- Does NOT work as in Neo4j: `date('...') - date()` (type mismatch). **Decision:** all date math is done in Python; dates are stored as ISO strings.
+- Connections are **thread-affine** (`threadsafety = 1`): using one from another thread raises `ProgrammingError`.
+- **One writable open per store file across processes**; a second `connect()` in the same process also fails with `storage locked`. A `.rl` file cannot be opened read-only while a writer holds it.
+
+## Decisions
+
+- **One graph worker thread per process.** `graph/store.py` owns the only connection on a dedicated single-thread executor; every query is submitted there. This satisfies thread affinity, serializes writes, and avoids "storage locked" inside Django's threaded dev server.
+- The store opens lazily on first query, so `runserver`'s autoreloader parent process never holds the lock.
+- Management commands (`seed_graph`, `seed_demo`, `sync_graph`) need the server stopped (the file has a single writer). The error message says so.
+- Store path: `backend/data/kitchen.rl` (env `RELATE_STORE_PATH`). Committed to git with the seed knowledge + demo user.
+- Django/Postgres stays the source of truth for users, auth, products and quantities. People (who I cook for), allergies, diets, dislikes, recipes and cooking memory live in the graph.
+- Database: Postgres when any `POSTGRES_*` variable is set, otherwise SQLite (`backend/db.sqlite3`). `DB_ENGINE=sqlite|postgres` forces one.
+- The AI is asked to tag each ingredient with a `graph_name` from the graph vocabulary; free-text names go through a synonym/fuzzy matcher (EN+RU). Learned matches are stored on the Ingredient as `aliases` so they are not recomputed.
+- Allergen safety net: names that do not map to a graph ingredient are also scanned against allergen keywords.
+- Allergen conflict: one repair request to the AI with the graph path as explanation; if that fails or there is no AI, deterministic substitution through `SUBSTITUTE_FOR` (only substitutes that are themselves safe); if no safe substitute exists, the recipe is blocked with the reason.
+- Diet violation / dislike: warning with a suggested substitute, not a block.
+- Product name: **FridgeGraph**.
