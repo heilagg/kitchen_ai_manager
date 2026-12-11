@@ -1,11 +1,13 @@
 import logging
 from datetime import date
 
+from django.conf import settings
 from django.contrib.auth.models import User
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import filters, generics, status, viewsets
-from rest_framework.decorators import api_view, permission_classes
+from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.parsers import MultiPartParser
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
@@ -15,6 +17,7 @@ from .ai import estimate_expiration_date
 from .analytics import build_admin_metrics
 from .models import AdminActionLog, AIUsageLog, Product, RecipeRecommendation, UserProfile
 from .pricing import estimated_cost
+from .quick_add import enrich, parse_photo_ai, parse_text_ai, parse_text_rules
 from .serializers import (
     AdminProductSerializer,
     AdminUserSerializer,
@@ -51,21 +54,85 @@ class ProductViewSet(viewsets.ModelViewSet):
         self._estimate_missing_expiration(product)
 
     def _estimate_missing_expiration(self, product):
-        if not product.expiration_date:
-            estimated_date, note, usage = estimate_expiration_date(product.name)
-            product.expiration_date = estimated_date
-            product.expiration_date_is_estimated = True
-            product.expiration_note = note
-            product.save()
-            if usage:
-                AIUsageLog.objects.create(
-                    user=product.user,
-                    feature_name="expiration_estimate",
-                    input_tokens=usage["input_tokens"],
-                    output_tokens=usage["output_tokens"],
-                    total_tokens=usage["total_tokens"],
-                    estimated_cost=estimated_cost(usage["input_tokens"], usage["output_tokens"]),
-                )
+        estimate_missing_expiration(product)
+
+    @action(detail=False, methods=["post"], url_path="parse")
+    def parse(self, request):
+        """Quick add: one line of text -> product drafts for a preview (nothing is saved)."""
+        text = str(request.data.get("text") or "")[:2000]
+        language = request.data.get("lang") if request.data.get("lang") in ("en", "ru") else "en"
+        if not text.strip():
+            return Response({"detail": "Text is required."}, status=400)
+        mode = "rules"
+        drafts = None
+        if settings.OPENAI_API_KEY:
+            try:
+                drafts, usage = parse_text_ai(text, language)
+                mode = "ai"
+                _log_ai(request.user, "quick_add", usage)
+            except Exception:
+                logger.warning("AI quick add failed, using rules", exc_info=True)
+        if drafts is None:
+            drafts = parse_text_rules(text)
+        return Response({"mode": mode, "items": enrich(drafts, language, canonical_single_words=mode == "rules")})
+
+    @action(detail=False, methods=["post"], url_path="parse-photo", parser_classes=[MultiPartParser])
+    def parse_photo(self, request):
+        """Add by photo: a receipt or the inside of the fridge -> product drafts (needs an OpenAI key)."""
+        image = request.FILES.get("image")
+        if not image:
+            return Response({"detail": "Image is required."}, status=400)
+        if image.size > 8 * 1024 * 1024 or not (image.content_type or "").startswith("image/"):
+            return Response({"detail": "Please upload an image up to 8 MB."}, status=400)
+        if not settings.OPENAI_API_KEY:
+            return Response({"detail": "Adding by photo needs OPENAI_API_KEY on the backend."}, status=400)
+        language = request.data.get("lang") if request.data.get("lang") in ("en", "ru") else "en"
+        try:
+            drafts, usage = parse_photo_ai(image.read(), image.content_type, language)
+        except Exception:
+            logger.exception("Photo parsing failed")
+            return Response({"detail": "Could not read the photo. Try again or type the products."}, status=502)
+        _log_ai(request.user, "photo_add", usage)
+        return Response({"mode": "ai", "items": enrich(drafts, language)})
+
+    @action(detail=False, methods=["post"], url_path="bulk")
+    def bulk(self, request):
+        """Save the confirmed drafts from quick add / photo add."""
+        items = request.data.get("items") or []
+        if not isinstance(items, list) or not items or len(items) > 60:
+            return Response({"detail": "Send 1-60 items."}, status=400)
+        serializers = [ProductSerializer(data={**item, "unit": item.get("unit") or "none"}) for item in items]
+        errors = {i: s.errors for i, s in enumerate(serializers) if not s.is_valid()}
+        if errors:
+            return Response({"detail": "Some items are invalid.", "errors": errors}, status=400)
+        created = []
+        for serializer in serializers:
+            product = serializer.save(user=request.user)
+            estimate_missing_expiration(product)
+            created.append(product)
+        return Response(ProductSerializer(created, many=True).data, status=201)
+
+
+def _log_ai(user, feature, usage):
+    if usage:
+        AIUsageLog.objects.create(
+            user=user,
+            feature_name=feature,
+            input_tokens=usage["input_tokens"],
+            output_tokens=usage["output_tokens"],
+            total_tokens=usage["total_tokens"],
+            estimated_cost=estimated_cost(usage["input_tokens"], usage["output_tokens"]),
+        )
+
+
+def estimate_missing_expiration(product):
+    if not product.expiration_date:
+        estimated_date, note, usage = estimate_expiration_date(product.name)
+        product.expiration_date = estimated_date
+        product.expiration_date_is_estimated = True
+        product.expiration_note = note
+        product.save()
+        _log_ai(product.user, "expiration_estimate", usage)
 
 
 @api_view(["GET", "PUT"])

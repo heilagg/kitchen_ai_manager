@@ -2,11 +2,13 @@ import React from "react";
 import { PackagePlus, Trash2 } from "lucide-react";
 import { unitValues } from "../i18n";
 import { amountText } from "../utils";
+import QuickAdd from "./QuickAdd";
 
-export default function ProductTable({ t, products, productForm, setProductForm, onSubmit, onDelete }) {
+export default function ProductTable({ t, products, productForm, setProductForm, onSubmit, onDelete, api, language, onAdded, setMessage }) {
   return (
     <div className="panel">
       <h2>{t.inventory}</h2>
+      {api && <QuickAdd t={t} api={api} language={language} onAdded={onAdded} setMessage={setMessage} />}
       <form className="product-form" onSubmit={onSubmit}>
         <input
           placeholder={t.productName}

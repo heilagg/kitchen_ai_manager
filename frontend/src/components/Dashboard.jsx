@@ -251,6 +251,13 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
           setProductForm={setProductForm}
           onSubmit={saveProduct}
           onDelete={deleteProduct}
+          api={api}
+          language={language}
+          setMessage={setMessage}
+          onAdded={() => {
+            loadProducts().catch(() => {});
+            loadGraph().catch(() => {});
+          }}
         />
 
         <aside className="panel side-panel">

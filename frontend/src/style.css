@@ -1043,3 +1043,36 @@ button {
     grid-template-columns: 1fr;
   }
 }
+
+/* quick add */
+.quick-add {
+  display: grid;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.quick-add-row {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 8px;
+}
+.quick-preview {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 8px;
+  background: #f6f9f7;
+}
+.quick-item {
+  display: grid;
+  grid-template-columns: 1.4fr 0.7fr 0.7fr 1fr auto auto;
+  gap: 6px;
+  align-items: center;
+}
+@media (max-width: 850px) {
+  .quick-item {
+    grid-template-columns: 1fr 1fr;
+  }
+  .hide-mobile {
+    display: none;
+  }
+}

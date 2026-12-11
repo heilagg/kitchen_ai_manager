@@ -24,7 +24,7 @@ export function useApi({ access, refresh, setAccess, onLogout }) {
       const response = await fetch(`${API_URL}${path}`, {
         ...options,
         headers: {
-          "Content-Type": "application/json",
+          ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
           ...(access ? { Authorization: `Bearer ${access}` } : {}),
           ...(options.headers || {}),
         },

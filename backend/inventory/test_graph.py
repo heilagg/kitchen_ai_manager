@@ -299,3 +299,45 @@ class AuthAndIsolationTests(GraphTestCase):
         pid = created.data["person"]["pid"]
         self.assertEqual(self.client.delete(f"/people/{pid}/").status_code, 204)
         self.assertEqual(len(self.client.get("/people/").data), 1)
+
+
+class QuickAddTests(GraphTestCase):
+    def test_rule_parser_handles_ru_and_en(self):
+        from .quick_add import parse_text_rules
+
+        drafts = parse_text_rules("2 кг картошки, молоко, 6 eggs, курица 800г и 1.5 л кефира")
+        self.assertEqual(
+            [(d["name"], d["quantity"], d["unit"]) for d in drafts],
+            [("картошки", 2.0, "kg"), ("молоко", None, "none"), ("eggs", 6.0, "pcs"),
+             ("курица", 800.0, "g"), ("кефира", 1.5, "l")],
+        )
+
+    @override_settings(OPENAI_API_KEY="")
+    def test_parse_without_key_uses_rules_and_graph_names(self):
+        response = self.client.post("/products/parse/", {"text": "2 кг картошки, 6 eggs"}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["mode"], "rules")
+        first, second = response.data["items"]
+        self.assertEqual((first["name"], first["ingredient"]), ("Картофель", "Potato"))
+        self.assertEqual((second["name"], second["ingredient"], second["unit"]), ("Eggs", "Eggs", "pcs"))
+
+    @override_settings(OPENAI_API_KEY="")
+    def test_bulk_creates_products_and_syncs_graph(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post("/products/bulk/", {"items": [
+                {"name": "Spinach", "quantity": 200, "unit": "g", "expiration_date": str(date.today() + timedelta(days=2))},
+                {"name": "Rice", "quantity": 1, "unit": "kg"},
+            ]}, format="json")
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(Product.objects.filter(user=self.user).count(), 2)
+        self.assertTrue(Product.objects.get(name="Rice").expiration_date_is_estimated)
+        kitchen = S.Kitchen(self.user.id)
+        self.assertIn("Spinach", kitchen.by_ingredient)
+
+    def test_photo_requires_key(self):
+        with override_settings(OPENAI_API_KEY=""):
+            from django.core.files.uploadedfile import SimpleUploadedFile
+
+            image = SimpleUploadedFile("r.png", b"\x89PNG fake", content_type="image/png")
+            response = self.client.post("/products/parse-photo/", {"image": image}, format="multipart")
+        self.assertEqual(response.status_code, 400)
