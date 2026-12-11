@@ -21,7 +21,8 @@ Part B starts only after Part A is committed and pushed.
 - `conn.execute(cypher, params_dict)` returns a cursor; rows are `relate.Record` (dict subclass). Autocommit by default; `conn.autocommit=False` + `conn.commit()/rollback()` for explicit transactions.
 - `conn.flush()` checkpoints, `conn.close()` checkpoints and closes. WAL with fsync per commit (durability "full").
 - Works: `MERGE ... ON CREATE SET`, `UNWIND`, `OPTIONAL MATCH`, `collect({map})`, list comprehensions `[n IN nodes(p) | n.name]`, `any()`, variable-length paths, `shortestPath`, `CALL {}` subqueries, `CREATE CONSTRAINT/INDEX IF NOT EXISTS`, `DETACH DELETE`.
-- Does NOT work as in Neo4j: `date('...') - date()` (type mismatch). **Decision:** all date math is done in Python; dates are stored as ISO strings.
+- Does NOT work as in Neo4j: `date('...') - date()` (type mismatch). `date() + duration({days: 3})` does work. **Decision:** dates are stored as ISO strings; the app does date math in Python, example queries compare with `toString(date() + duration(...))`.
+- `EXISTS { MATCH ... }` subqueries, pattern predicates in `WHERE NOT (a)-[:R]->(b)`, label expressions `n:A OR n:B` work.
 - Connections are **thread-affine** (`threadsafety = 1`): using one from another thread raises `ProgrammingError`.
 - **One writable open per store file across processes**; a second `connect()` in the same process also fails with `storage locked`. A `.rl` file cannot be opened read-only while a writer holds it.
 
