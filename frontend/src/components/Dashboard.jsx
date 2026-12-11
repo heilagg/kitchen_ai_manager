@@ -7,6 +7,10 @@ import CookDialog from "./CookDialog";
 import PeoplePanel from "./PeoplePanel";
 import MyRecipes from "./MyRecipes";
 import GraphCard from "./GraphCard";
+import ShoppingPanel from "./ShoppingPanel";
+import UseToday from "./UseToday";
+import CookingMode from "./CookingMode";
+import { fmt } from "../i18n";
 
 const EMPTY_PRODUCT = { id: null, name: "", quantity: "", unit: "none", expiration_date: "" };
 
@@ -28,6 +32,9 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
   const [savedRids, setSavedRids] = useState({});
   const [message, setMessage] = useState("");
   const [productForm, setProductForm] = useState(EMPTY_PRODUCT);
+  const [today, setToday] = useState(null);
+  const [shopKey, setShopKey] = useState(0);
+  const [cookMode, setCookMode] = useState(null);
 
   async function loadProducts() {
     const [productData, dashboardData] = await Promise.all([api("/products/"), api("/dashboard/")]);
@@ -36,11 +43,13 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
   }
 
   async function loadGraph() {
-    const [peopleData, statsData, mine] = await Promise.all([
+    const [peopleData, statsData, mine, todayData] = await Promise.all([
       api("/people/"),
       api("/graph/stats/"),
       api("/recipes/mine/"),
+      api(`/today/?lang=${language}`),
     ]);
+    setToday(todayData);
     setPeople(peopleData);
     setGraphStats(statsData);
     setMyRecipes(mine);
@@ -147,6 +156,16 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
     }
   }
 
+  async function addMissingToShopping(recipe) {
+    try {
+      const added = await api("/shopping/from-recipe/", { method: "POST", body: JSON.stringify({ recipe }) });
+      setMessage(fmt(t.addedMissing, { n: added.length }));
+      setShopKey((k) => k + 1);
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
   async function rejectRecipe(recipe) {
     try {
       await api("/recipes/reject/", { method: "POST", body: JSON.stringify({ recipe }) });
@@ -226,6 +245,8 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         </article>
       </section>
 
+      <UseToday t={t} data={today} onSelect={setSelectedRecipe} />
+
       <CookPanel
         t={t}
         people={people}
@@ -279,7 +300,22 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         </aside>
       </section>
 
-      <MyRecipes t={t} recipes={myRecipes} onRepeat={repeatRecipe} />
+      <section className="layout bottom-layout">
+        <MyRecipes t={t} recipes={myRecipes} onRepeat={repeatRecipe} />
+        <ShoppingPanel
+          t={t}
+          api={api}
+          language={language}
+          selectedPeople={selectedPeople}
+          refreshKey={shopKey}
+          setMessage={setMessage}
+          onBought={() => {
+            loadProducts().catch(() => {});
+            loadGraph().catch(() => {});
+            setShopKey((k) => k + 1);
+          }}
+        />
+      </section>
 
       <RecipeDetailModal
         t={t}
@@ -289,7 +325,20 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         onCook={(recipe) => setCooking(recipe)}
         onSave={saveRecipe}
         onReject={rejectRecipe}
+        onShop={addMissingToShopping}
+        onCookMode={(recipe) => setCookMode(recipe)}
       />
+      {cookMode && (
+        <CookingMode
+          t={t}
+          recipe={cookMode}
+          onClose={() => setCookMode(null)}
+          onCooked={(recipe) => {
+            setCookMode(null);
+            setCooking(recipe);
+          }}
+        />
+      )}
       {cooking && (
         <CookDialog t={t} recipe={cooking} busy={busy} onCancel={() => setCooking(null)} onConfirm={confirmCooked} />
       )}

@@ -1076,3 +1076,155 @@ button {
     display: none;
   }
 }
+
+/* shopping + use today */
+.shopping-panel h2,
+.unlock h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.unlock h3 {
+  font-size: 0.95rem;
+  margin: 14px 0 6px;
+}
+.shopping-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.shopping-list li {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid #dce5de;
+  border-radius: 8px;
+}
+.quick-add-row.two {
+  grid-template-columns: 1fr auto;
+}
+.unlock {
+  border-top: 1px dashed #cfdcd4;
+  margin-top: 12px;
+}
+.unlock-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+}
+.use-today {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: #fff3e6;
+  border: 1px solid #f1cfa6;
+}
+.use-today-head,
+.use-today-ideas {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.use-today-ideas button {
+  min-height: 32px;
+}
+.bottom-layout {
+  margin-top: 18px;
+}
+
+/* cooking mode: big text for the kitchen */
+.cooking-mode {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  background: #fbfdfb;
+  padding: 16px 20px calc(16px + env(safe-area-inset-bottom));
+}
+.cooking-mode header,
+.cooking-mode footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.cooking-mode footer button {
+  flex: 1;
+  min-height: 60px;
+  font-size: 1.2rem;
+}
+.cooking-progress {
+  display: flex;
+  gap: 4px;
+  margin: 12px 0;
+}
+.cooking-progress span {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: #dce5de;
+}
+.cooking-progress span.done {
+  background: #2f6f57;
+}
+.cooking-step {
+  align-self: center;
+  max-width: 900px;
+  margin: 0 auto;
+}
+.cooking-step p {
+  font-size: clamp(1.5rem, 4.5vw, 2.4rem);
+  line-height: 1.35;
+}
+.cooking-timer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  margin-top: 18px;
+}
+.cooking-timer .time {
+  font-size: 2.6rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+}
+.cooking-timer button {
+  min-height: 52px;
+  font-size: 1.1rem;
+}
+
+/* phone layout */
+@media (max-width: 600px) {
+  .app-shell {
+    padding: 12px;
+  }
+  h1 {
+    font-size: 1.6rem;
+  }
+  .stats article {
+    padding: 10px 12px;
+  }
+  .recipe-detail {
+    padding: 16px;
+    max-height: 92vh;
+  }
+  .detail-actions button {
+    flex: 1 1 45%;
+  }
+  .deduct-list li {
+    grid-template-columns: 1fr 90px 30px;
+  }
+  button,
+  .chip {
+    min-height: 44px;
+  }
+}

@@ -427,3 +427,21 @@ MATCH (n)
 WHERE n.user_id = $uid OR n.owner_id = $uid
 DETACH DELETE n
 """
+
+# --- shopping --------------------------------------------------------------
+# Recipes that are 1-2 ingredients away from cookable: required, non-staple
+# ingredients the user does not have at home.
+RECIPES_NEARLY_COOKABLE = """
+MATCH (u:User {user_id: $uid})
+MATCH (r:Recipe)-[n:NEEDS]->(i:Ingredient)
+WHERE (r.owner_id IS NULL OR r.owner_id = $uid)
+  AND NOT (u)-[:REJECTED]->(r)
+  AND coalesce(n.optional, false) = false
+  AND coalesce(i.is_staple, false) = false
+  AND NOT (u)-[:ALWAYS_HAS]->(i)
+  AND NOT (u)-[:HAS]->(:Product {status: 'active'})-[:IS_A]->(i)
+WITH r, collect(i.name) AS missing
+WHERE size(missing) <= 2
+MATCH (r)-[:NEEDS]->(any:Ingredient)
+RETURN r.rid AS rid, r.title AS title, r.title_ru AS title_ru, missing, collect(any.name) AS needs
+"""

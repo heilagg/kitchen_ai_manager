@@ -3,6 +3,7 @@ from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from . import graph_views as G
+from . import shopping_views as SH
 from .views import (
     ProductViewSet,
     RegisterView,
@@ -30,9 +31,15 @@ urlpatterns = [
     path("recipes/rate/", G.rate_view, name="recipes_rate"),
     path("recipes/mine/", G.my_recipes_view, name="recipes_mine"),
     path("recipes/repeat/", G.repeat_view, name="recipes_repeat"),
+    path("shopping/", SH.shopping_list, name="shopping"),
+    path("shopping/from-recipe/", SH.shopping_from_recipe, name="shopping_from_recipe"),
+    path("shopping/unlock/", SH.shopping_unlock, name="shopping_unlock"),
+    path("shopping/<int:pk>/", SH.shopping_item, name="shopping_item"),
+    path("shopping/<int:pk>/bought/", SH.shopping_bought, name="shopping_bought"),
     path("people/", G.people_view, name="people"),
     path("people/<str:pid>/", G.person_view, name="person"),
     path("graph/vocab/", G.vocab_view, name="graph_vocab"),
+    path("today/", G.use_today_view, name="use_today"),
     path("graph/stats/", G.graph_stats_view, name="graph_stats"),
     path("", include(router.urls)),
 ]

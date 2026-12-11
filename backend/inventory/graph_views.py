@@ -261,3 +261,10 @@ def vocab_view(request):
 def graph_stats_view(request):
     S.ensure_user(request.user)
     return Response(S.stats(request.user.id))
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def use_today_view(request):
+    return Response(S.use_today(request.user, language=_lang(request.query_params.get("lang"))))

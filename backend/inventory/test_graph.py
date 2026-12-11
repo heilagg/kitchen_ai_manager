@@ -341,3 +341,55 @@ class QuickAddTests(GraphTestCase):
             image = SimpleUploadedFile("r.png", b"\x89PNG fake", content_type="image/png")
             response = self.client.post("/products/parse-photo/", {"image": image}, format="multipart")
         self.assertEqual(response.status_code, 400)
+
+
+@override_settings(OPENAI_API_KEY="")
+class ShoppingTests(GraphTestCase):
+    def test_unlock_suggestions_respect_allergies(self):
+        for name in ["Pasta", "Parmesan", "Olive oil", "Garlic", "Eggs"]:
+            self.add_product(name, 300, "g", 30)
+        friend = self.add_friend_with_nut_allergy()
+        me = S.self_pid(self.user.id)
+        alone = self.client.get(f"/shopping/unlock/?people={me}").data
+        self.assertTrue(alone["items"])
+        with_friend = self.client.get(f"/shopping/unlock/?people={me},{friend['pid']}").data
+        suggested = {i["ingredient"] for i in with_friend["items"]}
+        self.assertFalse(suggested & {"Pine nuts", "Walnuts", "Almonds", "Hazelnuts", "Pesto"})
+        for item in with_friend["items"]:
+            self.assertNotIn("Pasta with basil pesto", item["unlocks"])
+
+    def test_missing_ingredients_to_list_and_bought_to_inventory(self):
+        recipe = {"title": "Soup", "ingredients": [
+            {"name": "Beetroot", "availability": "buy", "amount_g": 300},
+            {"name": "Salt", "availability": "staple", "amount_g": 5},
+            {"name": "Carrot", "availability": "low", "amount_g": 200, "have_g": 50},
+        ]}
+        added = self.client.post("/shopping/from-recipe/", {"recipe": recipe}, format="json").data
+        self.assertEqual([(a["name"], a["quantity"], a["unit"]) for a in added], [("Beetroot", "300.00", "g"), ("Carrot", "150.00", "g")])
+        again = self.client.post("/shopping/from-recipe/", {"recipe": recipe}, format="json").data
+        self.assertEqual(again, [])
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(f"/shopping/{added[0]['id']}/bought/", {}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(Product.objects.filter(user=self.user, name="Beetroot").exists())
+        self.assertEqual(len(self.client.get("/shopping/").data), 1)
+        self.assertIn("Beetroot", S.Kitchen(self.user.id).by_ingredient)
+
+    def test_shopping_is_private(self):
+        item = self.client.post("/shopping/", {"name": "Milk", "unit": "l", "quantity": 1}, format="json").data
+        other = User.objects.create_user(username="other2", password="password123")
+        self.client.force_authenticate(user=other)
+        self.assertEqual(self.client.get("/shopping/").data, [])
+        self.assertEqual(self.client.post(f"/shopping/{item['id']}/bought/", {}, format="json").status_code, 404)
+
+
+class UseTodayTests(GraphTestCase):
+    def test_use_today_lists_urgent_products_and_ideas(self):
+        self.add_product("Spinach", 200, "g", 1)
+        self.add_product("Eggs", 6, "pcs", 0)
+        self.add_product("Feta", 150, "g", 5)
+        self.add_product("Rice", 1, "kg", 100)
+        data = self.client.get("/today/").data
+        self.assertEqual([i["name"] for i in data["items"]], ["Eggs", "Spinach"])
+        self.assertTrue(data["ideas"])
+        self.assertTrue(all(r["cook_time_minutes"] <= 30 for r in data["ideas"]))

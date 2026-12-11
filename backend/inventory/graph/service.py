@@ -888,3 +888,68 @@ def stats(uid=None):
     if uid is not None:
         out["mine"] = run(Q.USER_GRAPH_SIZE, {"uid": uid})[0]
     return out
+
+
+# ---------------------------------------------------------------- shopping
+def unlock_suggestions(uid, pids, max_items=3, language="en"):
+    """Buy 1-3 items to unlock the most recipes, never suggesting anything unsafe for the people."""
+    forbidden = {f["ingredient"] for f in run(Q.FORBIDDEN_INGREDIENTS, {"uid": uid, "pids": pids})}
+    forbidden |= {f["ingredient"] for f in run(Q.DIET_FORBIDDEN, {"uid": uid, "pids": pids})}
+    rows = [r for r in run(Q.RECIPES_NEARLY_COOKABLE, {"uid": uid}) if not set(r["needs"]) & forbidden]
+    candidates = sorted({m for r in rows for m in r["missing"]})
+    chosen, unlocked, picks = [], set(), []
+    for _ in range(max_items):
+        best, best_gain = None, []
+        for c in candidates:
+            if c in chosen:
+                continue
+            have = set(chosen) | {c}
+            gain = [r for r in rows if r["rid"] not in unlocked and set(r["missing"]) <= have]
+            if len(gain) > len(best_gain) or (len(gain) == len(best_gain) and gain and best and c < best):
+                best, best_gain = c, gain
+        if not best_gain:
+            # nothing unlocks alone yet: take the ingredient that appears in most 2-missing recipes
+            counts = {}
+            for r in rows:
+                if r["rid"] in unlocked:
+                    continue
+                for m in r["missing"]:
+                    if m not in chosen:
+                        counts[m] = counts.get(m, 0) + 1
+            if not counts or len(chosen) + 1 >= max_items:
+                break
+            best = max(sorted(counts), key=lambda k: counts[k])
+            chosen.append(best)
+            picks.append({"ingredient": best, "unlocks": []})
+            continue
+        chosen.append(best)
+        unlocked |= {r["rid"] for r in best_gain}
+        titles = [(r["title_ru"] if language == "ru" and r.get("title_ru") else r["title"]) for r in best_gain]
+        picks.append({"ingredient": best, "unlocks": titles})
+    if not unlocked:
+        return {"items": [], "total_unlocked": 0}
+    # Drop trailing picks that unlocked nothing; earlier ones may be needed together with later ones.
+    while picks and not picks[-1]["unlocks"]:
+        picks.pop()
+    return {"items": picks, "total_unlocked": len(unlocked)}
+
+
+# ---------------------------------------------------------------- use today
+def use_today(user, language="en", count=2):
+    """What expires today or tomorrow, plus 1-2 quick ideas from the graph (no AI call)."""
+    ensure_user(user)
+    ctx = build_context(user, [self_pid(user.id)], max_minutes=30)
+    urgent = [p for p in ctx["kitchen"].products if p["days_left"] is not None and p["days_left"] <= 1]
+    urgent.sort(key=lambda p: p["days_left"])
+    ideas = []
+    if urgent:
+        urgent_ings = {p["ingredient"] for p in urgent if p["ingredient"]}
+        ctx["expiring"] = [p for p in ctx["expiring"] if p["ingredient"] in urgent_ings] or ctx["expiring"]
+        ideas = offline_recommendations(ctx, language=language, count=count)
+    return {
+        "items": [
+            {"product_id": p["product_id"], "name": p["name"], "days_left": p["days_left"], "quantity": p["quantity"], "unit": p["unit"]}
+            for p in urgent
+        ],
+        "ideas": ideas,
+    }

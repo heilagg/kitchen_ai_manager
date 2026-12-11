@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Bookmark, BookmarkCheck, Clock, CookingPot, ThumbsDown } from "lucide-react";
+import { Bookmark, BookmarkCheck, Clock, CookingPot, ListPlus, ThumbsDown } from "lucide-react";
 import GraphBadge from "./GraphBadge";
 import { WhyPanel } from "./GraphPath";
 import { fmt } from "../i18n";
@@ -22,7 +22,7 @@ function availabilityText(t, item) {
   }
 }
 
-export default function RecipeDetailModal({ t, recipe, onClose, onCook, onSave, onReject, savedRid }) {
+export default function RecipeDetailModal({ t, recipe, onClose, onCook, onSave, onReject, onShop, onCookMode, savedRid }) {
   const [showWhy, setShowWhy] = useState(true);
   if (!recipe) return null;
   const blocked = recipe.graph?.status === "blocked";
@@ -66,6 +66,16 @@ export default function RecipeDetailModal({ t, recipe, onClose, onCook, onSave, 
           <button className="secondary" onClick={() => onSave(recipe)} disabled={blocked || isSaved}>
             {isSaved ? <BookmarkCheck size={17} /> : <Bookmark size={17} />} {isSaved ? t.saved : t.save}
           </button>
+          {recipe.ingredients.some((i) => ["buy", "low"].includes(i.availability) && !i.optional) && (
+            <button className="secondary" onClick={() => onShop(recipe)}>
+              <ListPlus size={17} /> {t.addMissing}
+            </button>
+          )}
+          {onCookMode && (
+            <button className="secondary" onClick={() => onCookMode(recipe)}>
+              <CookingPot size={17} /> {t.cookingMode}
+            </button>
+          )}
           <button className="secondary danger" onClick={() => onReject(recipe)}>
             <ThumbsDown size={17} /> {t.notForMe}
           </button>

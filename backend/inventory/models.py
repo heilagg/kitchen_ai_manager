@@ -124,3 +124,20 @@ class AdminActionLog(models.Model):
 
     def __str__(self):
         return f"{self.feature_name}: {self.total_tokens} tokens"
+
+
+class ShoppingItem(models.Model):
+    """Shopping list entry. Marking it bought turns it into a Product."""
+
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="shopping_items")
+    name = models.CharField(max_length=100)
+    quantity = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
+    unit = models.CharField(max_length=20, choices=Product.UNIT_CHOICES, default="none")
+    note = models.CharField(max_length=150, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return self.name
