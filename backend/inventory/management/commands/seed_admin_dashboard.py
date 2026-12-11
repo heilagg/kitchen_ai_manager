@@ -6,6 +6,7 @@ from django.core.management.base import BaseCommand
 from django.utils import timezone
 
 from inventory.models import AIUsageLog, Notification, Product, RecipeRecommendation, UserProfile
+from inventory.pricing import estimated_cost
 
 
 class Command(BaseCommand):
@@ -117,7 +118,7 @@ class Command(BaseCommand):
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
                 total_tokens=total_tokens,
-                estimated_cost=round((input_tokens / 1000 * 0.0005) + (output_tokens / 1000 * 0.0015), 6),
+                estimated_cost=estimated_cost(input_tokens, output_tokens),
             )
 
         self.stdout.write(self.style.SUCCESS("Admin dashboard seed data created."))

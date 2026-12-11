@@ -1,4 +1,5 @@
 from django.contrib.auth.models import User
+from django.core.validators import MinValueValidator
 from django.db import models
 
 
@@ -29,12 +30,18 @@ class Product(models.Model):
 
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="products")
     name = models.CharField(max_length=100)
-    quantity = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True)
+    quantity = models.DecimalField(
+        max_digits=8,
+        decimal_places=2,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(0)],
+    )
     unit = models.CharField(max_length=20, choices=UNIT_CHOICES, default="none")
-    expiration_date = models.DateField(null=True, blank=True)
+    expiration_date = models.DateField(null=True, blank=True, db_index=True)
     expiration_date_is_estimated = models.BooleanField(default=False)
     expiration_note = models.CharField(max_length=255, blank=True)
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="active", db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -99,6 +106,21 @@ class AIUsageLog(models.Model):
     total_tokens = models.PositiveIntegerField(default=0)
     estimated_cost = models.DecimalField(max_digits=10, decimal_places=6, default=0)
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class AdminActionLog(models.Model):
+    ACTION_CHOICES = [
+        ("activate_user", "activate_user"),
+        ("deactivate_user", "deactivate_user"),
+    ]
+
+    actor = models.ForeignKey(User, on_delete=models.CASCADE, related_name="admin_actions_performed")
+    action = models.CharField(max_length=30, choices=ACTION_CHOICES)
+    target_user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="admin_actions_received")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.actor.username} {self.action} {self.target_user.username}"
 
     def __str__(self):
         return f"{self.feature_name}: {self.total_tokens} tokens"

@@ -6,3 +6,9 @@ node_modules/
 dist/
 .DS_Store
 
+.env.local
+*.local
+_to_delete/
+.claude/
+**/.DS_Store
+*.sqlite3

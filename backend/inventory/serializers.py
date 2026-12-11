@@ -85,3 +85,34 @@ class RecipeSerializer(serializers.ModelSerializer):
     class Meta:
         model = Recipe
         fields = ["id", "title", "instructions", "ingredients", "match_count"]
+
+
+class AdminUserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "username",
+            "email",
+            "date_joined",
+            "last_login",
+            "is_active",
+            "is_staff",
+        ]
+
+
+class AdminProductSerializer(serializers.ModelSerializer):
+    owner = serializers.CharField(source="user.username", read_only=True)
+
+    class Meta:
+        model = Product
+        fields = [
+            "id",
+            "name",
+            "owner",
+            "quantity",
+            "unit",
+            "expiration_date",
+            "status",
+            "created_at",
+        ]

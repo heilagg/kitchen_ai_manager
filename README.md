@@ -82,8 +82,8 @@ cd backend
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-export POSTGRES_PORT=5433
-export OPENAI_API_KEY=your_openai_api_key_here
+cp .env.example .env
+# edit .env: set DJANGO_SECRET_KEY, OPENAI_API_KEY, and POSTGRES_PORT=5433
 python manage.py migrate
 python manage.py runserver
 ```
@@ -101,13 +101,23 @@ username: admin_demo
 password: admin12345
 ```
 
-You can also put the key in `backend/.env`:
+### Environment variables
 
-```text
-OPENAI_API_KEY=your_openai_api_key_here
-OPENAI_MODEL=gpt-4o-mini
-POSTGRES_PORT=5433
-```
+All backend configuration is read from `backend/.env` (gitignored) or the process environment. See [`backend/.env.example`](backend/.env.example) for the full list with placeholder values:
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `DJANGO_SECRET_KEY` | Yes | — (raises on startup if missing) | Django cryptographic signing key. Generate with `python -c "from django.core.management.utils import get_random_secret_key; print(get_random_secret_key())"`. |
+| `DJANGO_DEBUG` | No | `False` | Set to `True` for local development only. Must never be `True` in production. |
+| `DJANGO_ALLOWED_HOSTS` | No | `localhost,127.0.0.1` | Comma-separated list of allowed hostnames. |
+| `RECIPE_THROTTLE_RATE` | No | `10/hour` | Per-user rate limit on `/recipes/`, since it calls the paid OpenAI API. |
+| `OPENAI_API_KEY` | No | `""` | OpenAI API key. Without it, recipe generation is disabled and expiration estimates fall back to a fixed 7-day default. |
+| `OPENAI_MODEL` | No | `gpt-4o-mini` | OpenAI model used for recipe generation and expiration estimates. |
+| `POSTGRES_DB` | No | `smart_food_db` | PostgreSQL database name. |
+| `POSTGRES_USER` | No | `postgres` | PostgreSQL user. |
+| `POSTGRES_PASSWORD` | No | `postgres` | PostgreSQL password. |
+| `POSTGRES_HOST` | No | `localhost` | PostgreSQL host. |
+| `POSTGRES_PORT` | No | `5432` | PostgreSQL port. Use `5433` if running the bundled `docker-compose.yml`. |
 
 Do not paste the API key into React frontend code. The key must stay only on the Django backend.
 
