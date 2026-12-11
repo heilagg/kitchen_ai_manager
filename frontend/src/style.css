@@ -220,7 +220,7 @@ header {
 
 .row {
   display: grid;
-  grid-template-columns: 1.4fr 0.8fr 0.6fr auto auto;
+  grid-template-columns: 1.4fr 0.8fr 0.6fr auto auto auto;
   align-items: center;
   gap: 10px;
   border: 1px solid #e3eae5;
@@ -1246,4 +1246,51 @@ button {
   align-items: center;
   gap: 8px;
   margin-top: 12px;
+}
+
+/* shopping list: ticked lines, bulk actions, inline confirm */
+.row button.buy-more {
+  background: #e7efea;
+  color: #1f5f3f;
+}
+.row button.buy-more.hint {
+  background: #fff1bc;
+  color: #735600;
+}
+.shopping-list li.is-bought .shop-name {
+  text-decoration: line-through;
+  color: #8a9790;
+}
+.bought-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  background: #d9efe1;
+  color: #1f7a4a;
+}
+.shopping-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.inline-confirm {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border: 1px solid #efb15a;
+  border-radius: 8px;
+  background: #fffaf0;
+}
+@media (max-width: 850px) {
+  .row {
+    grid-template-columns: 1fr auto auto auto;
+  }
+  .row > div,
+  .row > span {
+    grid-column: 1 / -1;
+  }
 }

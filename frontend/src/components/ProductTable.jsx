@@ -1,10 +1,19 @@
 import React from "react";
-import { PackagePlus, Trash2 } from "lucide-react";
+import { PackagePlus, ShoppingCart, Trash2 } from "lucide-react";
 import { unitValues } from "../i18n";
 import { amountText } from "../utils";
 import QuickAdd from "./QuickAdd";
 
-export default function ProductTable({ t, products, productForm, setProductForm, onSubmit, onDelete, api, language, onAdded, setMessage }) {
+function isLow(product) {
+  const q = product.quantity === null || product.quantity === undefined ? null : Number(product.quantity);
+  if (q === null) return false;
+  if (product.unit === "pcs") return q <= 2;
+  if (product.unit === "g" || product.unit === "ml") return q <= 200;
+  if (product.unit === "kg" || product.unit === "l") return q <= 0.5;
+  return false;
+}
+
+export default function ProductTable({ t, products, productForm, setProductForm, onSubmit, onDelete, onBuyMore, api, language, onAdded, setMessage }) {
   return (
     <div className="panel">
       <h2>{t.inventory}</h2>
@@ -69,6 +78,16 @@ export default function ProductTable({ t, products, productForm, setProductForm,
             >
               {t.edit}
             </button>
+            {onBuyMore && (
+              <button
+                className={`buy-more ${isLow(product) ? "hint" : ""}`}
+                title={t.buyMore}
+                aria-label={t.buyMore}
+                onClick={() => onBuyMore(product)}
+              >
+                <ShoppingCart size={16} />
+              </button>
+            )}
             <button title={t.delete} onClick={() => onDelete(product.id)}>
               <Trash2 size={16} />
             </button>

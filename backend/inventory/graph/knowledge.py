@@ -88,7 +88,7 @@ Cream | heavy cream, сливки | dairy | Milk | |
 Mozzarella | моцарелла | dairy | Milk | |
 Parmesan | пармезан | dairy | Milk | |
 Feta | brynza, фета, брынза | dairy | Milk | |
-Eggs | egg, яйцо, яйца, куриные яйца | egg | Eggs | | 55
+Eggs | egg, яйцо, яйца, яиц, куриные яйца | egg | Eggs | | 55
 Mayonnaise | mayo, майонез | condiment | Eggs | |
 Chicken breast | chicken fillet, куриная грудка, куриное филе, филе курицы | poultry | | | 250
 Chicken | whole chicken, курица, цыпленок | poultry | | |

@@ -197,6 +197,19 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
     }
   }
 
+  async function buyMore(product) {
+    try {
+      await api("/shopping/", {
+        method: "POST",
+        body: JSON.stringify({ name: product.name, unit: product.unit || "none", quantity: null }),
+      });
+      setMessage(fmt(t.addedToShopping, { name: product.name }));
+      setShopKey((k) => k + 1);
+    } catch (error) {
+      setMessage(error.message);
+    }
+  }
+
   async function rejectRecipe(recipe) {
     try {
       await api("/recipes/reject/", { method: "POST", body: JSON.stringify({ recipe }) });
@@ -307,6 +320,7 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
           setProductForm={setProductForm}
           onSubmit={saveProduct}
           onDelete={deleteProduct}
+          onBuyMore={buyMore}
           api={api}
           language={language}
           setMessage={setMessage}

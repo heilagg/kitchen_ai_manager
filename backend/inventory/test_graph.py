@@ -372,8 +372,37 @@ class ShoppingTests(GraphTestCase):
             response = self.client.post(f"/shopping/{added[0]['id']}/bought/", {}, format="json")
         self.assertEqual(response.status_code, 201)
         self.assertTrue(Product.objects.filter(user=self.user, name="Beetroot").exists())
-        self.assertEqual(len(self.client.get("/shopping/").data), 1)
+        listed = self.client.get("/shopping/").data
+        self.assertEqual([(i["name"], i["bought"]) for i in listed], [("Carrot", False), ("Beetroot", True)])
         self.assertIn("Beetroot", S.Kitchen(self.user.id).by_ingredient)
+        # a ticked line cannot be bought twice; "clear bought" removes it
+        self.assertEqual(self.client.post(f"/shopping/{added[0]['id']}/bought/", {}, format="json").status_code, 404)
+        self.assertEqual(self.client.post("/shopping/clear-bought/", {}, format="json").data["deleted"], 1)
+        self.assertEqual([i["name"] for i in self.client.get("/shopping/").data], ["Carrot"])
+
+    def test_add_any_item_by_text_and_dedupe(self):
+        data = self.client.post("/shopping/add-text/", {"text": "молоко 1 л, 10 яиц", "lang": "ru"}, format="json").data
+        got = {(i["name"], i["quantity"], i["unit"]) for i in data["items"]}
+        self.assertIn(("Молоко", "1.00", "l"), got)
+        self.assertIn(("Яйцо", "10.00", "pcs"), got)
+        # adding the same product again (inventory "Add to shopping list") keeps one line
+        first = self.client.post("/shopping/", {"name": "молоко", "unit": "none"}, format="json")
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(len(self.client.get("/shopping/").data), 2)
+
+    def test_bought_all_moves_open_items_and_clears_list(self):
+        a = self.client.post("/shopping/", {"name": "Rice", "unit": "kg", "quantity": 1}, format="json").data
+        self.client.post("/shopping/", {"name": "Lemon", "unit": "pcs", "quantity": 2}, format="json")
+        with self.captureOnCommitCallbacks(execute=True):
+            self.client.post(f"/shopping/{a['id']}/bought/", {}, format="json")
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post("/shopping/bought-all/", {}, format="json")
+        self.assertEqual(response.data["count"], 1)
+        self.assertEqual(self.client.get("/shopping/").data, [])
+        self.assertEqual(Product.objects.filter(user=self.user, name="Rice").count(), 1)  # not added twice
+        lemon = Product.objects.get(user=self.user, name="Lemon")
+        self.assertEqual(lemon.quantity, Decimal("2"))
+        self.assertIsNotNone(lemon.expiration_date)
 
     def test_shopping_is_private(self):
         item = self.client.post("/shopping/", {"name": "Milk", "unit": "l", "quantity": 1}, format="json").data

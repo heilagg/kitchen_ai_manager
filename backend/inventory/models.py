@@ -134,10 +134,11 @@ class ShoppingItem(models.Model):
     quantity = models.DecimalField(max_digits=8, decimal_places=2, null=True, blank=True, validators=[MinValueValidator(0)])
     unit = models.CharField(max_length=20, choices=Product.UNIT_CHOICES, default="none")
     note = models.CharField(max_length=150, blank=True)
+    bought = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        ordering = ["created_at"]
+        ordering = ["bought", "created_at"]
 
     def __str__(self):
         return self.name
