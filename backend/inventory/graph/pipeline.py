@@ -79,20 +79,24 @@ def _ai_recipes(ctx, want, also_exclude, language, usage_total):
     ctx["exclude"] = base_exclude + list(also_exclude)
     text = S.context_text(ctx)
     ctx["exclude"] = base_exclude
-    seen = {_title_key(t) for t in base_exclude + list(also_exclude)}
+    seen = [S.title_stems(t) for t in base_exclude + list(also_exclude)]
     lo, hi = ctx.get("min_minutes"), ctx["max_minutes"]
+    main_meal = ctx.get("meal") in ("lunch", "dinner") or ctx.get("main_meal")
 
     def accept(raw, rejected):
         out = []
         for item in raw:
-            key = _title_key(item.get("title"))
-            if key in seen:
+            stems = S.title_stems(item.get("title"))
+            if any(S.similar_titles(stems, other) for other in seen):
                 rejected.append(f"{item.get('title')} (already shown)")
+                continue
+            if main_meal and S.looks_like_breakfast(item.get("title")):
+                rejected.append(f"{item.get('title')} (a breakfast dish, not lunch or dinner)")
                 continue
             if not S.fits_time(item, lo, hi):
                 rejected.append(f"{item.get('title')} ({item.get('cook_time_minutes')} min)")
                 continue
-            seen.add(key)
+            seen.append(stems)
             out.append(item)
         return out
 

@@ -39,6 +39,24 @@ Part B decisions:
 - CORS origins are now read from `CORS_ALLOWED_ORIGINS` so a phone on the LAN can be allowed.
 - Wake Lock and the service worker need HTTPS or localhost; on plain HTTP from a phone they are skipped silently.
 
+## Part C (daily use, round 2) — 2026-12-11, branch `relate-hackathon` only (main stays as judged until 2026-12-12 07:00 Almaty)
+
+- [x] C1 Shopping list: add anything by free text, "Add to shopping list" in the inventory, "Bought all" with an on-page confirm, "Clear bought"
+- [x] C2 Suggestions: exactly 4, "Suggest again" without repeats, time ranges as a hard filter (AI retry, then graph), meal filter with `MealType` / `SUITS`, 6 new classic breakfasts (56 recipes)
+- [x] C3 Meal plan: meals + mode (every day / batch cooking), portions, fridge life, per-day expiry and quantity simulation, replace one dish, new plan, combined shopping list
+- [x] C4 Servings stepper with friendly rounding and a backend re-check of what is at home
+- [x] C5 `scripts/demo.sh` with `--strictPort` and port / `VITE_API_URL` checks; README Troubleshooting
+
+Part C decisions:
+- A bought line stays ticked in the list (so "Clear bought" has something to clear); "Bought all" clears the whole list. Shelf-life estimates for "Bought all" run in parallel.
+- Time range bounds are inclusive (a 20-minute recipe fits "up to 20" and "20-40"). `cook_time_minutes` is the total time.
+- Near-duplicates ("Яичница с шпинатом" vs "Яичница со шпинатом") are matched by word stems (Jaccard >= 0.75). For lunch and dinner, AI dishes that are clearly breakfast (omelette, porridge, frittata, pancakes...) are dropped and retried.
+- The planner (`graph/planner.py`) is deterministic over a candidate pool (AI ideas for the plan, generated in parallel, + graph recipes). Batch mode uses "diagonal lanes": with lunch + dinner, dish A covers lunch 1, dinner 2, lunch 3 and dish B the opposite, so a day never has the same dish twice.
+- AI `fridge_life_days` is capped (eggs, salads, pancakes, toasts 1 day; fish 2; anything 3).
+- Day 1 = today. A product with `days_left = n` can be used on days 1..n+1.
+- In the plan's shopping list, "not enough" items with a tiny shortfall (< 20 g or < 15 %) are skipped.
+- `kitchen.rl` was rebuilt from a fresh SQLite DB after the seed change.
+
 ## Relate API (verified with relate-db 1.6.0 in backend/.venv)
 
 - `pip install relate-db==1.6.0`, `import relate`.

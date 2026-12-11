@@ -47,10 +47,6 @@ def group_of(meal):
     return "breakfast" if meal == "breakfast" else "main"
 
 
-def _key(title):
-    return " ".join((title or "").lower().split())
-
-
 # Sanity caps for the AI's fridge_life_days (cooked dish in the fridge), by the kind of dish.
 _FRIDGE_CAPS = [
     (1, ("omelet", "omelette", "scrambl", "fried egg", "sunny", "омлет", "яичниц", "глазун", "болтун",
@@ -178,6 +174,7 @@ def _ai_pool(ctx, groups, mode, days, language, usage_total):
     for group, (meals, want) in groups.items():
         sub = dict(ctx)
         sub["meal"] = None
+        sub["main_meal"] = group == "main"
         sub["exclude"] = list(ctx["exclude"])
         sub["wish"] = f"A {days}-day meal plan. {PLAN_RULES[group]} {MODE_RULES[mode]}"
         jobs.append((group, meals, want, sub))
@@ -253,7 +250,11 @@ def _covers_for(candidate, pattern, cook_day, people_n):
 
 
 def _eligible(candidate, covers, used):
-    return _key(candidate["title"]) not in used and {m for _, m in covers} <= set(candidate.get("meals") or [])
+    """Suits every meal it covers and is not (nearly) the same dish as one already in the plan."""
+    if not {m for _, m in covers} <= set(candidate.get("meals") or []):
+        return False
+    stems = S.title_stems(candidate["title"])
+    return not any(S.similar_titles(stems, other) for other in used)
 
 
 def _choose(ctx, stock, pool, used, s0, pattern, people_n):
@@ -279,7 +280,7 @@ def build(ctx, pool, days, meals, mode, people_n):
     slots = [(d, m) for d in range(1, days + 1) for m in MEAL_ORDER if m in meals]
     unassigned = list(slots)
     stock = Stock(ctx["kitchen"])
-    used = {_key(t) for t in ctx["exclude"]}
+    used = [S.title_stems(t) for t in ctx["exclude"]]
     dishes, empty = [], []
     while unassigned:
         s0 = unassigned[0]
@@ -290,7 +291,7 @@ def build(ctx, pool, days, meals, mode, people_n):
             empty.append(s0)
             unassigned.remove(s0)
             continue
-        used.add(_key(recipe["title"]))
+        used.append(S.title_stems(recipe["title"]))
         for cover in recipe["plan"]["covers"]:
             unassigned.remove((cover["day"], cover["meal"]))
         dishes.append(recipe)
@@ -309,9 +310,10 @@ def rebuild(ctx, dishes, people_n):
 
 
 # ---------------------------------------------------------------- output
-def shopping_list(dishes):
+def shopping_list(dishes, kitchen=None, language="en"):
     """One combined list: what the scaled dishes need beyond what the stock gave them."""
     shopping = {}
+    known = kitchen.ingredients if kitchen is not None else {}
     for recipe in dishes:
         for item in recipe["ingredients"]:
             if item.get("availability") not in ("buy", "low") or item.get("optional"):
@@ -319,8 +321,20 @@ def shopping_list(dishes):
             need = float(item.get("amount_g") or 0)
             if item.get("availability") == "low" and item.get("have_g") is not None:
                 need = max(0.0, need - float(item["have_g"]))
+                if need < max(20.0, 0.15 * float(item.get("amount_g") or 0)):
+                    continue  # nearly enough at home: not worth a trip to the shop
+            if not need and not item.get("graph_name"):
+                continue  # "spices to taste": nothing to buy
             key = item.get("graph_name") or item.get("name")
-            entry = shopping.setdefault(key, {"name": item.get("name"), "ingredient": item.get("graph_name"), "amount_g": 0.0, "for": []})
+            info = known.get(item.get("graph_name") or "") or {}
+            name = item.get("name") or key
+            if info:  # the ingredient's own name in the user's language, not whatever the recipe called it
+                name = S.ru_name(key, info.get("synonyms")) if language == "ru" else key
+            entry = shopping.setdefault(
+                key,
+                {"name": name[:1].upper() + name[1:], "ingredient": item.get("graph_name"), "amount_g": 0.0,
+                 "piece_g": info.get("piece_g"), "for": []},
+            )
             entry["amount_g"] = round(entry["amount_g"] + need, 1)
             if recipe["title"] not in entry["for"]:
                 entry["for"].append(recipe["title"])
@@ -349,7 +363,7 @@ def day_grid(dishes, days, meals):
     return grid
 
 
-def _result(ctx, dishes, empty, settings_used, mode_used, notice, summary):
+def _result(ctx, dishes, empty, settings_used, mode_used, notice, summary, language="en"):
     dishes = sorted(dishes, key=lambda r: (r["plan"]["cook_day"], MEAL_ORDER.index(r["plan"]["covers"][0]["meal"])))
     for index, recipe in enumerate(dishes):
         recipe["plan"]["index"] = index
@@ -361,7 +375,7 @@ def _result(ctx, dishes, empty, settings_used, mode_used, notice, summary):
         "dishes": dishes,
         "days": day_grid(dishes, settings_used["days"], settings_used["meals"]),
         "empty": [{"day": d, "meal": m} for d, m in empty],
-        "shopping": shopping_list(dishes),
+        "shopping": shopping_list(dishes, ctx["kitchen"], language),
     }
 
 
@@ -402,7 +416,7 @@ def plan(user, pids=None, days=3, meals=None, mode="daily", exclude=None, langua
     pool = ai_pool + _graph_pool(ctx, cfg["meals"], language)
     dishes, empty = build(ctx, pool, cfg["days"], cfg["meals"], cfg["mode"], people_n)
     mode_used = "ai" if any(d.get("source") == "ai" for d in dishes) else "offline"
-    return _result(ctx, dishes, empty, {**cfg, "people": pids}, mode_used, notice, S.context_summary(ctx)), [u for u in usage_total if u]
+    return _result(ctx, dishes, empty, {**cfg, "people": pids}, mode_used, notice, S.context_summary(ctx), language), [u for u in usage_total if u]
 
 
 def replace(user, dishes, index, pids=None, days=3, meals=None, mode="daily", exclude=None, language="en"):
@@ -432,7 +446,7 @@ def replace(user, dishes, index, pids=None, days=3, meals=None, mode="daily", ex
     for other in sorted(others, key=lambda r: r["plan"]["cook_day"]):
         if int(other["plan"]["cook_day"]) <= cook_day:
             _place(ctx, stock, other, int(other["plan"]["cook_day"]), [(c["day"], c["meal"]) for c in other["plan"]["covers"]], people_n)
-    used = {_key(t) for t in ctx["exclude"]}
+    used = [S.title_stems(t) for t in ctx["exclude"]]
     choice = None
     view_ranked = []
     for candidate in pool:
@@ -452,4 +466,4 @@ def replace(user, dishes, index, pids=None, days=3, meals=None, mode="daily", ex
     mode_used = "ai" if any(d.get("source") == "ai" for d in new_dishes) else "offline"
     if not settings.OPENAI_API_KEY:
         notice = "no_key"
-    return _result(ctx, new_dishes, [], {**cfg, "people": pids}, mode_used, notice, S.context_summary(ctx)), [u for u in usage_total if u]
+    return _result(ctx, new_dishes, [], {**cfg, "people": pids}, mode_used, notice, S.context_summary(ctx), language), [u for u in usage_total if u]

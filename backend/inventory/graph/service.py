@@ -351,6 +351,31 @@ def time_range_text(min_minutes, max_minutes):
     return ""
 
 
+_STOP_WORDS = {"с", "со", "и", "в", "на", "по", "из", "для", "with", "and", "the", "a", "of", "in", "on", "style"}
+BREAKFAST_WORDS = (
+    "omelet", "omelette", "scrambl", "fried egg", "frittata", "egg bake", "egg casserole", "porridge", "oatmeal", "pancake", "syrniki", "granola", "toast",
+    "омлет", "яичниц", "яичн", "фриттат", "скрамбл", "болтун", "глазун", "каша", "овсянк", "блин", "оладь", "сырник", "гранол", "тост", "гренк",
+)
+
+
+def title_stems(title):
+    """Word stems of a title, so "Яичница с шпинатом" and "Яичница со шпинатом" count as the same dish."""
+    words = re.findall(r"[a-zа-яё]+", (title or "").lower())
+    return frozenset(w[:5] for w in words if len(w) > 2 and w not in _STOP_WORDS)
+
+
+def similar_titles(a, b):
+    sa, sb = (a if isinstance(a, frozenset) else title_stems(a)), (b if isinstance(b, frozenset) else title_stems(b))
+    if not sa or not sb:
+        return False
+    return len(sa & sb) / len(sa | sb) >= 0.75
+
+
+def looks_like_breakfast(title):
+    low = (title or "").lower()
+    return any(w in low for w in BREAKFAST_WORDS)
+
+
 def fits_time(recipe, min_minutes=None, max_minutes=None):
     """Strict check of the total cooking time (including prep) against the chosen range."""
     if not min_minutes and not max_minutes:

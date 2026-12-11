@@ -283,7 +283,7 @@ class FilterTests(GraphTestCase):
     def test_ai_recipes_outside_the_range_are_dropped_and_retried(self, mock_generate):
         mock_generate.side_effect = [
             ([ai_recipe("Quick pasta", 25), ai_recipe("Slow ragu", 120), ai_recipe("Pasta salad", 30)], None),
-            ([ai_recipe("Pasta frittata", 35)], None),
+            ([ai_recipe("Pasta bake", 35)], None),
         ]
         data = self.client.post("/recipes/generate/", {"time": "20-40", "meal": "dinner", "exclude": ["Old dish"]}, format="json").data
         self.assertEqual(mock_generate.call_count, 2)
@@ -297,10 +297,26 @@ class FilterTests(GraphTestCase):
         titles = [r["title"] for r in data["recipes"]]
         self.assertEqual(len(titles), 4)
         self.assertNotIn("Slow ragu", titles)
-        self.assertEqual(titles[:3], ["Quick pasta", "Pasta salad", "Pasta frittata"])
+        self.assertEqual(titles[:3], ["Quick pasta", "Pasta salad", "Pasta bake"])
         self.assertEqual(data["recipes"][3]["source"], "seed")
         self.assertTrue(all(20 <= r["cook_time_minutes"] <= 40 for r in data["recipes"]))
         self.assertEqual(data["recipes"][0]["meals"], ["dinner"])
+
+    @override_settings(OPENAI_API_KEY="test-key")
+    @patch("inventory.ai.generate_recipes")
+    def test_near_duplicates_and_breakfast_dishes_for_dinner_are_dropped(self, mock_generate):
+        mock_generate.side_effect = [
+            ([ai_recipe("Яичница со шпинатом", 15), ai_recipe("Курица с рисом", 30), ai_recipe("Паста с курицей", 25)], None),
+            ([ai_recipe("Рагу из курицы", 35), ai_recipe("Суп с курицей", 30)], None),
+        ]
+        data = self.client.post("/recipes/generate/", {"meal": "dinner", "exclude": ["Курица с чесноком и рисом", "Паста c курицей"], "lang": "ru"}, format="json").data
+        titles = [r["title"] for r in data["recipes"]]
+        self.assertNotIn("Яичница со шпинатом", titles)
+        self.assertNotIn("Паста с курицей", titles)  # same dish as one already shown
+        self.assertIn("a breakfast dish", mock_generate.call_args_list[1][0][0])
+        self.assertTrue({"Курица с рисом", "Рагу из курицы", "Суп с курицей"} & set(titles))
+        self.assertTrue(S.similar_titles("Яичница с шпинатом и фетой", "Яичница со шпинатом и фетой"))
+        self.assertFalse(S.similar_titles("Chicken soup", "Chicken curry"))
 
     @override_settings(OPENAI_API_KEY="")
     def test_saved_ai_recipe_gets_the_meal_tag(self):

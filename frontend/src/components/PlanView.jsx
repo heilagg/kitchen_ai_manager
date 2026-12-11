@@ -2,6 +2,7 @@ import React from "react";
 import { CalendarDays, ChefHat, Clock, ListPlus, RefreshCw, Shuffle, Snowflake, Users, WifiOff } from "lucide-react";
 import GraphBadge from "./GraphBadge";
 import { fmt } from "../i18n";
+import { amountDisplay } from "../servings";
 
 export const PLAN_MEALS = ["breakfast", "lunch", "dinner"];
 
@@ -11,10 +12,6 @@ export function coversText(t, plan) {
     .join(", ");
 }
 
-function grams(value) {
-  if (!value) return "";
-  return value >= 1000 ? `${Math.round(value / 100) / 10} kg` : `${Math.round(value / 5) * 5 || Math.round(value)} g`;
-}
 
 // Settings: which meals, cook every day or batch cooking. People = the "Cooking for" chips above.
 export function PlanControls({ t, settings, setSettings, onPlan, planning, disabled }) {
@@ -129,7 +126,9 @@ export default function PlanView({ t, plan, onSelect, onShopList, onNewPlan, onR
         <strong>{t.planShopping}:</strong>{" "}
         {plan.shopping.length === 0
           ? t.planNothingToBuy
-          : plan.shopping.map((s) => `${s.name}${s.amount_g ? ` ${grams(s.amount_g)}` : ""}`).join(", ")}
+          : plan.shopping
+              .map((s) => `${s.name}${s.amount_g ? ` ${amountDisplay({ ...s, graph_name: s.ingredient, piece_g: s.piece_g }, t)}` : ""}`)
+              .join(", ")}
       </div>
       <div className="detail-actions">
         {plan.shopping.length > 0 && (

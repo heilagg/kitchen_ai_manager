@@ -264,7 +264,9 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
     try {
       const added = await api("/shopping/add-items/", {
         method: "POST",
-        body: JSON.stringify({ items: items.map((s) => ({ name: s.name, amount_g: s.amount_g, note: t.planNote })) }),
+        body: JSON.stringify({
+          items: items.map((s) => ({ name: s.name, amount_g: s.amount_g, piece_g: s.piece_g, note: t.planNote })),
+        }),
       });
       setMessage(fmt(t.addedMissing, { n: added.length }));
       setShopKey((k) => k + 1);

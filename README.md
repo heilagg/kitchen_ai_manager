@@ -92,9 +92,10 @@ graph LR
   U -->|SAVED| R
   U -->|REJECTED| R
   U -->|ALWAYS_HAS| I
+  R -->|SUITS| M[MealType<br/>breakfast / lunch / dinner]
 ```
 
-Seed knowledge (`python manage.py seed_graph`, idempotent): 112 ingredients with English and Russian names, the 14 major allergens with `CONTAINS`, 6 diets with `VIOLATES`, 91 `SUBSTITUTE_FOR` edges with ratio and note, 42 `PAIRS_WELL_WITH` edges, and 50 real home recipes with gram amounts (plov, lagman, beshbarmak, manty, baursaks, syrniki, borsch, shchi, olivier, shakshuka, carbonara, chickpea curry and more). Users are kept apart: every user query is anchored on `(:User {user_id: $uid})`.
+Seed knowledge (`python manage.py seed_graph`, idempotent): 112 ingredients with English and Russian names, the 14 major allergens with `CONTAINS`, 6 diets with `VIOLATES`, 91 `SUBSTITUTE_FOR` edges with ratio and note, 42 `PAIRS_WELL_WITH` edges, and 56 real home recipes with gram amounts (plov, lagman, beshbarmak, manty, baursaks, syrniki, borsch, shchi, olivier, shakshuka, carbonara, chickpea curry, porridges, toasts and more). Every recipe has `(Recipe)-[:SUITS]->(MealType)` edges (19 breakfasts, 34 lunches, 38 dinners; a recipe can suit several meals) and `fridge_life_days`, how long the cooked dish keeps (soup or plov 3-4, dressed salad 1). Users are kept apart: every user query is anchored on `(:User {user_id: $uid})`.
 
 ### The flow: Context -> AI -> Validation -> Memory
 
@@ -316,16 +317,19 @@ All endpoints need a JWT (`Authorization: Bearer <access>`), except register and
 | POST | `/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout` | Accounts and JWT |
 | GET/POST/PUT/DELETE | `/products/` | Inventory (shelf life estimated by AI if no date) |
 | GET | `/dashboard/` | Expiring soon, use first |
-| POST | `/recipes/generate/` | `{people: [pid], max_minutes, wish, lang}` -> `{mode: ai or offline, context, recipes[]}`; each recipe has `graph: {status, checked_people, paths, fixes, warnings, used_expiring, missing}` and per-ingredient `availability` and `deduct` |
+| POST | `/recipes/generate/` | `{people: [pid], time: "0-20"/"20-40"/"40-60"/"60-120", meal: "breakfast"/"lunch"/"dinner", exclude: [titles already shown], wish, lang}` -> `{mode: ai or offline, context, recipes[4], fewer}`; each recipe has `graph: {status, checked_people, paths, fixes, warnings, used_expiring, missing}` and per-ingredient `availability` and `deduct` |
+| POST | `/recipes/scale/` | `{recipe, servings: 1-20, people}` -> the recipe with scaled amounts and fresh "at home / not enough / buy" statuses (no AI call) |
 | POST | `/recipes/cook/` | `{recipe, deductions: [{product_id, amount}], stars}`: deduct and remember |
 | POST | `/recipes/save/`, `/recipes/unsave/`, `/recipes/reject/`, `/recipes/rate/` | Memory signals |
 | GET | `/recipes/mine/` | Saved and cooked recipes |
 | POST | `/recipes/repeat/` | `{rid, people}`: re-check a remembered recipe against today's kitchen |
 | GET/POST | `/people/`, PUT/DELETE `/people/<pid>/` | People, allergies, diets, dislikes |
 | GET | `/graph/vocab/`, `/graph/stats/` | Allergens, diets, ingredients; node counts |
-| POST | `/recipes/plan/` | `{people, days, lang}` -> 3-day plan (most urgent food first) and one combined shopping list |
+| POST | `/recipes/plan/` | `{people, days, meals: [breakfast, lunch, dinner], mode: daily or batch, exclude, lang}` -> dishes with portions and `plan: {cook_day, covers, servings, keeps_until}`, the day grid and one shopping list. With `{dishes, replace: i}` only dish `i` is swapped |
 | POST | `/products/parse/`, `/products/parse-photo/`, `/products/bulk/` | Quick add from one line of text or a photo, then save the edited preview |
-| GET/POST | `/shopping/`, DELETE `/shopping/<id>/`, POST `/shopping/<id>/bought/` | Shopping list; "bought" moves an item into the inventory |
+| GET/POST | `/shopping/`, DELETE `/shopping/<id>/`, POST `/shopping/<id>/bought/` | Shopping list; "bought" moves an item into the inventory and ticks it |
+| POST | `/shopping/add-text/`, `/shopping/add-items/` | Add anything by one line of text ("milk 1 l, 10 eggs"), or a ready list (the plan's) |
+| POST | `/shopping/bought-all/`, `/shopping/clear-bought/` | Everything open goes into the inventory and the list is cleared; remove ticked lines |
 | POST | `/shopping/from-recipe/` | Add a recipe's missing ingredients |
 | GET | `/shopping/unlock/?people=` | Graph query: buy 1-3 items to unlock the most recipes (respects allergies) |
 | GET | `/today/` | "Use today": products that expire today or tomorrow and quick recipes for them |
@@ -337,14 +341,16 @@ make test
 # or: cd backend && DB_ENGINE=sqlite .venv/bin/python manage.py test inventory
 ```
 
-48 tests. The graph tests use a temporary Relate store and cover: seeding and idempotency, EN/RU name matching, the context subgraph (expiring products, allergies of selected people only), allergen path detection with substitute suggestion, the keyword safety net, substitutes at home with ratios, AI repair with a mocked OpenAI, fallback to graph substitution when the repair fails, offline mode without a key and after an OpenAI error, "I cooked this" deductions and memory, save / not for me, JWT on every endpoint, isolation between users, quick add parsing, the shopping list and the unlock query, "Use today" and the 3-day plan.
+65 tests. The graph tests use a temporary Relate store and cover: seeding and idempotency, EN/RU name matching, the context subgraph (expiring products, allergies of selected people only), allergen path detection with substitute suggestion, the keyword safety net, substitutes at home with ratios, AI repair with a mocked OpenAI, fallback to graph substitution when the repair fails, offline mode without a key and after an OpenAI error, "I cooked this" deductions and memory, save / not for me, JWT on every endpoint, isolation between users, quick add parsing, the shopping list (free text, bought all, clear bought) and the unlock query, "Use today", time ranges and meal types as hard filters (with the AI retry), "Suggest again" without repeats, servings scaling, and the meal plan: fridge life is never exceeded, no product is used after it expires, two dishes never take more than there is, a new plan never repeats dishes, replacing one dish.
 
 ## Daily use features
 
 - **Quick add**: type "2 kg potatoes, milk, 6 eggs" in one line (AI, or simple rules without a key) or take a photo of a receipt or the fridge (needs an OpenAI key). You always edit a preview before saving.
-- **Shopping list**: add missing ingredients from any recipe; mark an item as bought and it goes into the inventory with an estimated shelf life. **Buy to unlock** is a graph query: which 1-3 items open the most recipes, never with an allergen of the selected people.
+- **Shopping list**: add anything in one line ("milk 1 l, 10 eggs", same parser as quick add), missing ingredients from any recipe, or **Add to shopping list** next to any product in the inventory (highlighted when it runs low). Tick an item as bought and it goes into the inventory with an estimated shelf life; **Bought all** moves everything at once (after a confirmation on the page), **Clear bought** removes ticked lines. **Buy to unlock** is a graph query: which 1-3 items open the most recipes, never with an allergen of the selected people.
+- **Recipe suggestions**: exactly 4 (3 AI ideas + 1 classic from the graph that passes every filter, or 4 AI ideas). Time is a range (up to 20, 20-40, 40-60 minutes, 1-2 hours), sent to the AI as a hard rule and checked strictly: recipes outside the range are dropped, the AI gets one retry with the reason, then the graph fills the gap with the same range. **Meal** (breakfast, lunch, dinner) is a graph tag (`SUITS -> MealType`). **Suggest again** gives 4 new recipes with the same filters and never repeats a dish (or a near-copy) shown in the series.
+- **Servings**: a "- 2 +" stepper (1-20) in every recipe card and in cooking mode. Default is the number of people at the table (or the plan's portions). Amounts are rescaled instantly with friendly rounding (whole eggs with "≈", grams to 5 g); then the backend re-checks what is at home, without an AI call. "I cooked this" and "Missing to shopping list" use the chosen servings.
 - **Use today**: products that expire today or tomorrow, with quick recipes for them. `python manage.py daily_summary` prints the same summary for every user (run it from cron for a morning reminder; no external services).
-- **3-day plan**: one dinner per day, the most urgent food first, plus one combined shopping list.
+- **3-day plan**: choose the meals (breakfast, lunch, dinner) and the mode. **I cook every day**: one dish per meal per day. **I cook for several days** (batch cooking): one cooking covers several meals ("cook on Day 1, eat: Day 1 dinner, Day 2 lunch, Day 3 dinner") with portions = people x meals, and a dish is never planned later than the day it was cooked + how long it keeps in the fridge. The planner simulates the stock day by day: a product is never used after it expires, the soonest-expiring food goes into the first days, two dishes never take more than there is (the rest goes to one combined shopping list). Same graph check for allergies, diets and dislikes. **Replace this dish** and **New plan** (no repeats).
 - **Cooking mode**: one step at a time, big text, timers found in the steps ("10 min"), and the screen stays on (Wake Lock).
 - **PWA**: on a phone, "Add to Home Screen" installs FridgeGraph like an app (manifest + service worker in the production build).
 

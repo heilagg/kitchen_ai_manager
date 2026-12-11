@@ -1,6 +1,7 @@
 """Shopping list: add missing ingredients, buy-to-unlock suggestions, bought -> inventory."""
 
 import logging
+import math
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal, InvalidOperation
 
@@ -204,9 +205,13 @@ def shopping_add_items(request):
             continue
         try:
             grams = float(row.get("amount_g") or 0)
+            piece_g = float(row.get("piece_g") or 0)
         except (TypeError, ValueError):
-            grams = 0
-        quantity, unit = _grams_to_unit(grams)
+            grams, piece_g = 0, 0
+        if grams and piece_g >= 30:  # eggs, onions, lemons: buy whole pieces
+            quantity, unit = max(1, math.ceil(grams / piece_g - 0.2)), "pcs"
+        else:
+            quantity, unit = _grams_to_unit(grams)
         item = _open_item(request.user, name)
         if item and quantity is not None and item.unit == unit and item.quantity is not None:
             item.quantity += Decimal(str(quantity))
