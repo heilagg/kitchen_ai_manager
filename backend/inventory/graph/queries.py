@@ -15,7 +15,25 @@ SCHEMA = [
     "CREATE CONSTRAINT product_id IF NOT EXISTS FOR (p:Product) REQUIRE p.product_id IS UNIQUE",
     "CREATE INDEX product_user IF NOT EXISTS FOR (p:Product) ON (p.user_id)",
     "CREATE INDEX category_name IF NOT EXISTS FOR (c:Category) ON (c.name)",
+    "CREATE CONSTRAINT meal_type_name IF NOT EXISTS FOR (m:MealType) REQUIRE m.name IS UNIQUE",
 ]
+
+# Meal types (breakfast / lunch / dinner) a recipe suits.
+SEED_MEAL_TYPES = """
+UNWIND $names AS name
+MERGE (:MealType {name: name})
+"""
+
+# Replace a recipe's SUITS edges (idempotent).
+SET_RECIPE_MEALS = """
+MATCH (r:Recipe {rid: $rid})
+OPTIONAL MATCH (r)-[old:SUITS]->(:MealType)
+DELETE old
+WITH DISTINCT r
+UNWIND $meals AS meal
+MATCH (m:MealType {name: meal})
+MERGE (r)-[:SUITS]->(m)
+"""
 
 # --- shared knowledge (seed_graph) ----------------------------------------
 # Allergens with keyword lists (safety net for unmatched names).
@@ -70,7 +88,8 @@ UPSERT_RECIPE = """
 MERGE (r:Recipe {rid: $rid})
 SET r.title = $title, r.title_ru = $title_ru, r.steps = $steps, r.cook_time = $cook_time,
     r.servings = $servings, r.difficulty = $difficulty, r.kcal_per_serving = $kcal_per_serving,
-    r.source = $source, r.owner_id = $owner_id, r.short_description = $short_description
+    r.source = $source, r.owner_id = $owner_id, r.short_description = $short_description,
+    r.fridge_life_days = $fridge_life_days
 WITH r
 OPTIONAL MATCH (r)-[old:NEEDS]->()
 DELETE old
@@ -331,28 +350,35 @@ RETURN orig.name AS original, alt.name AS substitute, s.ratio AS ratio, s.note A
 """
 
 # --- offline recommendations ---------------------------------------------
+# Time range and meal type are hard filters (the meal through (r)-[:SUITS]->(:MealType)).
 CANDIDATE_RECIPES = """
 MATCH (r:Recipe)
 WHERE (r.owner_id IS NULL OR r.owner_id = $uid)
   AND ($max_minutes IS NULL OR r.cook_time <= $max_minutes)
+  AND ($min_minutes IS NULL OR r.cook_time >= $min_minutes)
+  AND ($meal IS NULL OR (r)-[:SUITS]->(:MealType {name: $meal}))
   AND NOT (:User {user_id: $uid})-[:REJECTED]->(r)
 MATCH (r)-[n:NEEDS]->(i:Ingredient)
+WITH r, collect({name: i.name, amount_g: n.amount_g, optional: n.optional, label: n.label}) AS needs
+OPTIONAL MATCH (r)-[:SUITS]->(m:MealType)
 RETURN r.rid AS rid, r.title AS title, r.title_ru AS title_ru, r.steps AS steps,
        r.cook_time AS cook_time, r.servings AS servings, r.difficulty AS difficulty,
        r.kcal_per_serving AS kcal_per_serving, r.source AS source,
-       r.short_description AS short_description,
-       collect({name: i.name, amount_g: n.amount_g, optional: n.optional, label: n.label}) AS needs
+       r.short_description AS short_description, r.fridge_life_days AS fridge_life_days,
+       needs, collect(m.name) AS meals
 """
 
 RECIPE_BY_RID = """
 MATCH (r:Recipe {rid: $rid})
 WHERE r.owner_id IS NULL OR r.owner_id = $uid
 OPTIONAL MATCH (r)-[n:NEEDS]->(i:Ingredient)
+WITH r, collect({name: i.name, amount_g: n.amount_g, optional: n.optional, label: n.label}) AS needs
+OPTIONAL MATCH (r)-[:SUITS]->(m:MealType)
 RETURN r.rid AS rid, r.title AS title, r.title_ru AS title_ru, r.steps AS steps,
        r.cook_time AS cook_time, r.servings AS servings, r.difficulty AS difficulty,
        r.kcal_per_serving AS kcal_per_serving, r.source AS source,
-       r.short_description AS short_description,
-       collect({name: i.name, amount_g: n.amount_g, optional: n.optional, label: n.label}) AS needs
+       r.short_description AS short_description, r.fridge_life_days AS fridge_life_days,
+       needs, collect(m.name) AS meals
 """
 
 # --- memory ---------------------------------------------------------------

@@ -541,10 +541,110 @@ _RECIPES = [
      "Lamb 600, Potato 500, Onion 200, Vegetable oil 40, Black pepper 2, Salt 8",
      ["Fry lamb pieces in a hot pot until browned.", "Add onion, then potato cubes.",
       "Cover and cook on low heat 25 minutes, stirring now and then."]),
+    ("fried_eggs", "Fried eggs with tomatoes", "Яичница с помидорами", 10, 2, "easy", 260,
+     "Eggs 220, Tomato 200, Butter 15, ?Green onion 10, Salt 2, Black pepper 1",
+     ["Melt butter in a pan and fry tomato slices 2 minutes.",
+      "Crack the eggs on top, salt and pepper them.",
+      "Cover and cook 3-4 minutes until the whites set. Sprinkle green onion."]),
+    ("semolina_porridge", "Semolina porridge", "Манная каша", 10, 2, "easy", 280,
+     "Milk 500, Semolina 60, Sugar 20, Butter 15, Salt 1",
+     ["Bring the milk to a boil with sugar and salt.",
+      "Pour in semolina in a thin stream, whisking all the time.",
+      "Cook on low heat 3-4 minutes, stirring. Add butter and serve."]),
+    ("rice_porridge", "Milk rice porridge", "Рисовая каша на молоке", 30, 3, "easy", 300,
+     "Rice 150, Milk 600, Water 200, Sugar 25, Butter 20, ?Raisins 30, Salt 1",
+     ["Boil rice in water for 8 minutes until the water is gone.",
+      "Add milk, sugar and salt; simmer on low heat 15-20 minutes, stirring.",
+      "Stir in butter and raisins, rest 5 minutes."]),
+    ("granola_yogurt", "Yogurt with baked oat granola and berries", "Йогурт с гранолой и ягодами", 25, 2, "easy", 360,
+     "Oats 100, Honey 30, Vegetable oil 15, Yogurt 300, Berries 150, ?Sunflower seeds 20, Cinnamon 1",
+     ["Mix oats, seeds, honey, oil and cinnamon.",
+      "Bake on a tray at 170C for 15 minutes, stirring once; cool.",
+      "Layer yogurt, berries and granola in bowls."]),
+    ("avocado_toast", "Avocado toast with egg", "Тост с авокадо и яйцом", 15, 2, "easy", 390,
+     "Bread 120, Avocado 170, Eggs 110, Lemon 15, ?Chili pepper 2, Salt 2, Black pepper 1",
+     ["Toast the bread.", "Mash avocado with lemon juice, salt and pepper.",
+      "Fry or poach the eggs 3-4 minutes.", "Spread avocado on toast, top with the egg and chili."]),
+    ("french_toast", "French toast (sweet grenki)", "Сладкие гренки", 15, 2, "easy", 350,
+     "Bread 160, Eggs 110, Milk 100, Sugar 20, Butter 20, Cinnamon 1, ?Honey 20",
+     ["Whisk eggs, milk, sugar and cinnamon.", "Dip bread slices on both sides.",
+      "Fry in butter 2 minutes per side until golden. Serve with honey."]),
 ]
 
 
+# Which meal each classic suits (breakfast / lunch / dinner) and how many days the cooked
+# dish keeps in the fridge (used by the batch-cooking planner).
+MEAL_TYPES = ["breakfast", "lunch", "dinner"]
+_RECIPE_META = """
+plov | lunch dinner | 3
+lagman | lunch dinner | 2
+beshbarmak | lunch dinner | 2
+syrniki | breakfast | 2
+oladyi | breakfast | 1
+borsch | lunch dinner | 4
+manty | lunch dinner | 2
+omelette | breakfast | 1
+shakshuka | breakfast dinner | 1
+spinach_scramble | breakfast | 1
+pesto_pasta | lunch dinner | 2
+spinach_pesto_pasta | lunch dinner | 2
+carbonara | lunch dinner | 1
+chicken_rice | lunch dinner | 3
+chicken_soup | lunch dinner | 3
+buckwheat_mushrooms | lunch dinner | 3
+fried_potatoes | lunch dinner | 1
+mashed_cutlets | lunch dinner | 3
+vinegret | lunch dinner | 2
+olivier | lunch dinner | 1
+summer_salad | lunch dinner | 1
+greek_salad | lunch dinner | 1
+caesar | lunch dinner | 1
+lentil_soup | lunch dinner | 3
+pumpkin_soup | lunch dinner | 3
+mushroom_soup | lunch dinner | 3
+shchi | lunch dinner | 4
+salmon_potatoes | lunch dinner | 2
+fish_cutlets | lunch dinner | 2
+shrimp_pasta | dinner | 1
+chicken_stirfry | lunch dinner | 2
+fried_rice | lunch dinner | 2
+tofu_stirfry | dinner | 2
+chickpea_curry | lunch dinner | 3
+stuffed_peppers | lunch dinner | 3
+zucchini_fritters | breakfast dinner | 2
+eggplant_stew | lunch dinner | 3
+cabbage_rolls_lazy | lunch dinner | 3
+oatmeal | breakfast | 1
+banana_pancakes | breakfast | 1
+cottage_casserole | breakfast | 3
+bliny | breakfast | 2
+apple_charlotte | | 3
+tuna_sandwich | breakfast lunch | 1
+cheese_toast | breakfast | 1
+chicken_wrap | lunch dinner | 1
+beef_stroganoff | lunch dinner | 2
+broccoli_bake | dinner | 2
+baursak | breakfast | 3
+kuurdak | lunch dinner | 2
+fried_eggs | breakfast | 1
+semolina_porridge | breakfast | 1
+rice_porridge | breakfast | 2
+granola_yogurt | breakfast | 1
+avocado_toast | breakfast | 1
+french_toast | breakfast | 1
+"""
+
+
+def _parse_meta():
+    out = {}
+    for line in _RECIPE_META.strip().splitlines():
+        rid, meals, days = (part.strip() for part in line.split("|"))
+        out[rid] = (meals.split(), int(days))
+    return out
+
+
 def _parse_recipes():
+    meta = _parse_meta()
     rows = []
     for rid, title, title_ru, minutes, servings, difficulty, kcal, ingredients, steps in _RECIPES:
         needs = []
@@ -564,6 +664,8 @@ def _parse_recipes():
                 "kcal_per_serving": kcal,
                 "steps": steps,
                 "needs": needs,
+                "meals": meta[rid][0],
+                "fridge_life_days": meta[rid][1],
             }
         )
     return rows

@@ -51,6 +51,22 @@ def _int_or_none(value):
         return None
 
 
+def _meal(value):
+    return value if value in S.MEALS else None
+
+
+def _time_range(data):
+    """"20-40" -> (20, 40); "0-20" -> (None, 20). Falls back to min_minutes / max_minutes."""
+    raw = str(data.get("time") or "").strip()
+    if raw and "-" in raw:
+        lo, _, hi = raw.partition("-")
+        lo, hi = _int_or_none(lo), _int_or_none(hi)
+        if hi and lo and lo > hi:
+            raise ValueError("Invalid time range.")
+        return lo, hi
+    return _int_or_none(data.get("min_minutes")), _int_or_none(data.get("max_minutes"))
+
+
 def _log_usage(user, feature, usages):
     for usage in usages:
         AIUsageLog.objects.create(
@@ -69,19 +85,28 @@ def _log_usage(user, feature, usages):
 @throttle_classes([RecipeThrottle])
 @graph_errors
 def generate_view(request):
-    """Graph-grounded recipe suggestions.
+    """Graph-grounded recipe suggestions (4 by default).
 
-    POST {people: [pid], max_minutes: 20|40|60, wish: "...", lang: "en"|"ru"}
+    POST {people: [pid], time: "0-20"|"20-40"|"40-60"|"60-120"|"", meal: "breakfast"|"lunch"|"dinner"|"",
+          exclude: ["title already shown", ...], wish: "...", lang: "en"|"ru"}
+    (max_minutes / min_minutes are still accepted.)
     GET  ?lang=en  (defaults: cooking for me only)
     """
     data = request.data if request.method == "POST" else request.query_params
     people = data.get("people") or []
     if isinstance(people, str):
         people = [p for p in people.split(",") if p]
+    min_minutes, max_minutes = _time_range(data)
+    exclude = data.get("exclude") or []
+    if not isinstance(exclude, list):
+        exclude = []
     result, usages = pipeline.generate(
         request.user,
         pids=people,
-        max_minutes=_int_or_none(data.get("max_minutes")),
+        min_minutes=min_minutes,
+        max_minutes=max_minutes,
+        meal=_meal(data.get("meal")),
+        exclude=[str(t) for t in exclude][:60],
         wish=str(data.get("wish") or ""),
         language=_lang(data.get("lang")),
     )

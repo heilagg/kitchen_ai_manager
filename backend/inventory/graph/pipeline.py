@@ -12,27 +12,28 @@ from .matching import vocabulary
 logger = logging.getLogger(__name__)
 
 
-def generate(user, pids=None, max_minutes=None, wish="", language="en", count=3):
+def generate(user, pids=None, max_minutes=None, wish="", language="en", count=4, min_minutes=None, meal=None,
+             exclude=None, exclude_rids=None):
+    """Exactly ``count`` recipes when possible: AI ideas + one graph classic, all inside the hard filters
+    (time range, meal type), never repeating ``exclude`` (titles already shown in this series)."""
     S.ensure_user(user)
     people = S.list_people(user.id)
     valid = {p["pid"] for p in people}
     pids = [pid for pid in (pids or []) if pid in valid] or [S.self_pid(user.id)]
 
-    ctx = S.build_context(user, pids, max_minutes=max_minutes, wish=wish)
+    ctx = S.build_context(user, pids, max_minutes=max_minutes, wish=wish, min_minutes=min_minutes, meal=meal, exclude=exclude)
+    ctx["exclude_rids"] = list(exclude_rids or [])
     summary = S.context_summary(ctx)
     usage_total = []
     notice = ""
     mode = "ai"
 
+    # One familiar recipe straight from the graph (same filters), next to the AI ideas.
+    classic = S.offline_recommendations(ctx, language=language, count=1)
     recipes = []
     if settings.OPENAI_API_KEY and ctx["kitchen"].products:
         try:
-            text = S.context_text(ctx)
-            vocab = vocabulary()
-            raw, usage = ai.generate_recipes(text, vocab, language=language, count=count)
-            usage_total.append(usage)
-            for item in raw:
-                recipes.append(_check_ai_recipe(ctx, item, text, vocab, language, usage_total))
+            recipes = _ai_recipes(ctx, count - len(classic), [r["title"] for r in classic], language, usage_total)
         except Exception:
             logger.exception("AI recipe generation failed; using the graph only")
             recipes = []
@@ -42,14 +43,14 @@ def generate(user, pids=None, max_minutes=None, wish="", language="en", count=3)
 
     if not recipes:
         mode = "offline"
-        recipes = S.offline_recommendations(ctx, language=language, count=count)
-    else:
-        # Add one familiar recipe straight from the graph next to the AI ideas.
-        ai_titles = {r.get("title", "").lower() for r in recipes}
-        for extra in S.offline_recommendations(ctx, language=language, count=2):
-            if extra["title"].lower() not in ai_titles:
-                recipes.append(extra)
-                break
+    recipes += classic
+    if len(recipes) < count:
+        # Graph fallback with the same filters, skipping everything already chosen.
+        base_exclude = list(ctx["exclude"])
+        ctx["exclude"] = base_exclude + [r["title"] for r in recipes]
+        ctx["exclude_rids"] = list(exclude_rids or []) + [r["rid"] for r in recipes if r.get("rid")]
+        recipes += S.offline_recommendations(ctx, language=language, count=count - len(recipes))
+        ctx["exclude"] = base_exclude
 
     # Blocked recipes go last; otherwise keep the AI's order with the graph classic at the end.
     recipes.sort(key=lambda r: r["graph"]["status"] == "blocked")
@@ -58,8 +59,67 @@ def generate(user, pids=None, max_minutes=None, wish="", language="en", count=3)
         "notice": notice,
         "context": summary,
         "people": [p for p in people if p["pid"] in pids],
-        "recipes": recipes,
+        "recipes": recipes[:count],
+        "requested": count,
+        "fewer": len(recipes) < count,
+        "filters": {"min_minutes": ctx.get("min_minutes"), "max_minutes": ctx["max_minutes"], "meal": ctx.get("meal")},
     }, [u for u in usage_total if u]
+
+
+def _title_key(title):
+    return " ".join((title or "").lower().split())
+
+
+def _ai_recipes(ctx, want, also_exclude, language, usage_total):
+    """Ask the AI for ``want`` recipes; drop any outside the time range or already shown; retry once."""
+    if want <= 0:
+        return []
+    vocab = vocabulary()
+    base_exclude = list(ctx["exclude"])
+    ctx["exclude"] = base_exclude + list(also_exclude)
+    text = S.context_text(ctx)
+    ctx["exclude"] = base_exclude
+    seen = {_title_key(t) for t in base_exclude + list(also_exclude)}
+    lo, hi = ctx.get("min_minutes"), ctx["max_minutes"]
+
+    def accept(raw, rejected):
+        out = []
+        for item in raw:
+            key = _title_key(item.get("title"))
+            if key in seen:
+                rejected.append(f"{item.get('title')} (already shown)")
+                continue
+            if not S.fits_time(item, lo, hi):
+                rejected.append(f"{item.get('title')} ({item.get('cook_time_minutes')} min)")
+                continue
+            seen.add(key)
+            out.append(item)
+        return out
+
+    rejected = []
+    raw, usage = ai.generate_recipes(text, vocab, language=language, count=want)
+    usage_total.append(usage)
+    chosen = accept(raw, rejected)[:want]
+    if len(chosen) < want:
+        span = S.time_range_text(lo, hi)
+        retry_text = (
+            text
+            + "\nYOUR PREVIOUS ANSWER WAS REJECTED FOR: " + ("; ".join(rejected) or "too few recipes")
+            + (f". Every recipe must take {span} in total, including preparation." if span else ".")
+            + " Do not repeat: " + "; ".join([c["title"] for c in chosen] + base_exclude + list(also_exclude))
+        )
+        try:
+            raw, usage = ai.generate_recipes(retry_text, vocab, language=language, count=want - len(chosen))
+            usage_total.append(usage)
+            chosen += accept(raw, [])[: want - len(chosen)]
+        except Exception:
+            logger.warning("AI retry failed; the graph fills the gap", exc_info=True)
+    results = []
+    for item in chosen:
+        if ctx.get("meal"):
+            item["meals"] = [ctx["meal"]]
+        results.append(_check_ai_recipe(ctx, item, text, vocab, language, usage_total))
+    return results
 
 
 def _check_ai_recipe(ctx, recipe, context_text, vocab, language, usage_total):
@@ -74,7 +134,7 @@ def _check_ai_recipe(ctx, recipe, context_text, vocab, language, usage_total):
     try:
         fixed, usage = ai.repair_recipe(recipe, S.conflict_explanation(conflicts), context_text, vocab, language)
         usage_total.append(usage)
-        fixed.update({"id": recipe["id"], "rid": None, "source": "ai"})
+        fixed.update({"id": recipe["id"], "rid": None, "source": "ai", "meals": recipe.get("meals", [])})
         fixed, still = S.validate_recipe(ctx, fixed)
         if not still:
             return S.finalize(ctx, fixed, still, repaired_by="ai", original_conflicts=conflicts)

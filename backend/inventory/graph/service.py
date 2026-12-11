@@ -322,7 +322,49 @@ class Kitchen:
         return out
 
 
-def build_context(user, pids, max_minutes=None, wish=""):
+MEAL_RULES = {
+    "breakfast": (
+        "BREAKFAST: only classic breakfast dishes (omelette, fried or scrambled eggs, shakshuka, syrniki, "
+        "bliny, oladyi or pancakes, porridge: oatmeal, semolina, rice, buckwheat; toasts, granola with yogurt, "
+        "sandwiches). No soups and no heavy main courses."
+    ),
+    "lunch": (
+        "LUNCH: a filling main meal (a soup, or meat / fish / chicken with a side such as rice, potatoes, "
+        "buckwheat or pasta; plov, pasta, casseroles). No porridges, pancakes or sweet breakfast dishes."
+    ),
+    "dinner": (
+        "DINNER: a satisfying main dish, may be a bit lighter than lunch (meat / fish / chicken with vegetables "
+        "or a side, stews, pasta, stir-fries, casseroles, warm salads with protein). No porridges, pancakes or "
+        "sweet breakfast dishes."
+    ),
+}
+MEALS = tuple(MEAL_RULES)
+
+
+def time_range_text(min_minutes, max_minutes):
+    if min_minutes and max_minutes:
+        return f"{min_minutes}-{max_minutes} minutes"
+    if max_minutes:
+        return f"at most {max_minutes} minutes"
+    if min_minutes:
+        return f"at least {min_minutes} minutes"
+    return ""
+
+
+def fits_time(recipe, min_minutes=None, max_minutes=None):
+    """Strict check of the total cooking time (including prep) against the chosen range."""
+    if not min_minutes and not max_minutes:
+        return True
+    try:
+        minutes = int(recipe.get("cook_time_minutes") or 0)
+    except (TypeError, ValueError):
+        return False
+    if minutes <= 0:
+        return False
+    return (not min_minutes or minutes >= min_minutes) and (not max_minutes or minutes <= max_minutes)
+
+
+def build_context(user, pids, max_minutes=None, wish="", min_minutes=None, meal=None, exclude=None):
     """Collect the compact, relevant subgraph that is sent to the AI."""
     uid = user.id
     kitchen = Kitchen(uid)
@@ -354,6 +396,9 @@ def build_context(user, pids, max_minutes=None, wish=""):
         "pairings": run(Q.PAIRINGS_FOR, {"names": expiring_ings}) if expiring_ings else [],
         "inspiration": run(Q.RECIPES_USING, {"uid": uid, "names": expiring_ings}) if expiring_ings else [],
         "max_minutes": max_minutes,
+        "min_minutes": min_minutes,
+        "meal": meal if meal in MEALS else None,
+        "exclude": [str(t)[:150] for t in (exclude or []) if t][:60],
         "wish": (wish or "").strip()[:200],
     }
     return ctx
@@ -416,8 +461,16 @@ def context_text(ctx):
         lines.append("RECIPES THE USER RATED HIGHLY (taste examples): " + ", ".join(f"{r['title']} ({r['stars']}*)" for r in ctx["liked"]))
     if ctx["rejected"]:
         lines.append("USER SAID 'NOT FOR ME' TO: " + ", ".join(r["title"] for r in ctx["rejected"]))
-    if ctx["max_minutes"]:
-        lines.append(f"TIME LIMIT: at most {ctx['max_minutes']} minutes")
+    span = time_range_text(ctx.get("min_minutes"), ctx["max_minutes"])
+    if span:
+        lines.append(
+            f"TIME (hard requirement): the total cooking time including preparation must be {span}. "
+            "Set cook_time_minutes honestly; recipes outside this range are rejected."
+        )
+    if ctx.get("meal"):
+        lines.append("MEAL (hard requirement): " + MEAL_RULES[ctx["meal"]])
+    if ctx.get("exclude"):
+        lines.append("ALREADY SHOWN, suggest different dishes (no repeats or near-copies): " + "; ".join(ctx["exclude"]))
     if ctx["wish"]:
         lines.append(f"USER WISH: {ctx['wish']}")
     return "\n".join(lines)
@@ -740,14 +793,35 @@ def _recipe_from_graph(row, kitchen, language):
         "ingredients": items,
         "detailed_steps": list(row["steps"] or []),
         "source": row.get("source") or "seed",
+        "meals": [m for m in (row.get("meals") or []) if m],
+        "fridge_life_days": row.get("fridge_life_days"),
     }
+
+
+def _title_key(text):
+    return re.sub(r"\s+", " ", (text or "").strip().lower())
+
+
+def candidate_rows(ctx):
+    """Graph recipes that pass the hard filters: time range, meal type, not rejected, not already shown."""
+    rows = run(
+        Q.CANDIDATE_RECIPES,
+        {"uid": ctx["kitchen"].uid, "max_minutes": ctx["max_minutes"], "min_minutes": ctx.get("min_minutes"), "meal": ctx.get("meal")},
+    )
+    excluded = {_title_key(t) for t in ctx.get("exclude") or []}
+    excluded_rids = set(ctx.get("exclude_rids") or [])
+    return [
+        r for r in rows
+        if r["rid"] not in excluded_rids
+        and _title_key(r["title"]) not in excluded
+        and _title_key(r.get("title_ru")) not in excluded
+    ]
 
 
 def offline_recommendations(ctx, language="en", count=3):
     """Rank graph recipes (seed + the user's saved ones) by how well they use what is at home."""
     kitchen = ctx["kitchen"]
-    uid = kitchen.uid
-    rows = run(Q.CANDIDATE_RECIPES, {"uid": uid, "max_minutes": ctx["max_minutes"]})
+    rows = candidate_rows(ctx)
     recent = {r["rid"] for r in ctx["recent"]}
     liked = {r["rid"] for r in ctx["liked"]}
     forbidden = {f["ingredient"] for f in ctx["forbidden"]}
@@ -798,7 +872,7 @@ def offline_recommendations(ctx, language="en", count=3):
 
 
 # ---------------------------------------------------------------- memory
-def upsert_user_recipe(uid, recipe, source="ai"):
+def upsert_user_recipe(uid, recipe, source="ai", meals=None):
     """Store a recipe the user cooked/saved, with its NEEDS edges. Returns its rid."""
     rid = recipe.get("rid") or ""
     if rid.startswith("seed:"):
@@ -837,12 +911,22 @@ def upsert_user_recipe(uid, recipe, source="ai"):
                     "source": source,
                     "owner_id": uid,
                     "short_description": (recipe.get("short_description") or "")[:300],
+                    "fridge_life_days": _int_or_none(recipe.get("fridge_life_days")),
                 },
             ),
             (Q.ADD_RECIPE_NEEDS, {"rid": rid, "needs": needs}),
+            (Q.SET_RECIPE_MEALS, {"rid": rid, "meals": [m for m in (meals or recipe.get("meals") or []) if m in MEALS]}),
         ]
     )
     return rid
+
+
+def _int_or_none(value):
+    try:
+        value = int(value)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
 
 
 def record_cook(uid, rid, stars=None, people=None, when=None):

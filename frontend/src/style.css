@@ -1294,3 +1294,9 @@ button {
     grid-column: 1 / -1;
   }
 }
+
+.again-row {
+  display: flex;
+  justify-content: center;
+  margin-top: 12px;
+}

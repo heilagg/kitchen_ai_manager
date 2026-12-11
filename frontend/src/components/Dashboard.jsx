@@ -22,7 +22,9 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
   const [graphStats, setGraphStats] = useState(null);
   const [myRecipes, setMyRecipes] = useState([]);
   const [selectedPeople, setSelectedPeople] = useState([]);
-  const [maxMinutes, setMaxMinutes] = useState("");
+  const [timeRange, setTimeRange] = useState("");
+  const [meal, setMeal] = useState("");
+  const [shownTitles, setShownTitles] = useState([]);
   const [wish, setWish] = useState("");
   const [result, setResult] = useState(null);
   const [recipeLoading, setRecipeLoading] = useState(false);
@@ -104,16 +106,23 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
     loadGraph().catch(() => {});
   }
 
-  async function generate() {
+  // A "series" of suggestions: Suggest again excludes everything shown since the filters last changed.
+  useEffect(() => {
+    setShownTitles([]);
+  }, [selectedPeople.join(","), timeRange, meal, wish, language]);
+
+  async function generate(again = false) {
     setRecipeLoading(true);
     setMessage("");
     setSelectedRecipe(null);
+    const exclude = again ? shownTitles : [];
     try {
       const data = await api("/recipes/generate/", {
         method: "POST",
-        body: JSON.stringify({ people: selectedPeople, max_minutes: maxMinutes || null, wish, lang: language }),
+        body: JSON.stringify({ people: selectedPeople, time: timeRange, meal, exclude, wish, lang: language }),
       });
       setResult(data);
+      setShownTitles([...exclude, ...data.recipes.map((r) => r.title)]);
       setPlan(null);
     } catch (error) {
       setMessage(error.message);
@@ -296,13 +305,16 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         people={people}
         selectedPeople={selectedPeople}
         setSelectedPeople={setSelectedPeople}
-        maxMinutes={maxMinutes}
-        setMaxMinutes={setMaxMinutes}
+        timeRange={timeRange}
+        setTimeRange={setTimeRange}
+        meal={meal}
+        setMeal={setMeal}
+        onSuggestAgain={() => generate(true)}
         wish={wish}
         setWish={setWish}
         result={result}
         loading={recipeLoading}
-        onGenerate={generate}
+        onGenerate={() => generate(false)}
         onSelect={setSelectedRecipe}
         plan={plan}
         planning={planning}

@@ -211,7 +211,7 @@ class OfflineTests(GraphTestCase):
         self.assertEqual(response.data["mode"], "offline")
         self.assertEqual(response.data["notice"], "no_key")
         recipes = response.data["recipes"]
-        self.assertEqual(len(recipes), 3)
+        self.assertEqual(len(recipes), 4)
         self.assertIn("Spinach and feta scrambled eggs", [r["title"] for r in recipes])
         self.assertTrue(all(r["graph"]["status"] != "blocked" for r in recipes))
         self.assertTrue(recipes[0]["graph"]["paths"])
@@ -224,6 +224,91 @@ class OfflineTests(GraphTestCase):
         for recipe in response.data["recipes"]:
             names = {i["graph_name"] for i in recipe["ingredients"]}
             self.assertFalse(names & {"Pine nuts", "Walnuts", "Almonds", "Hazelnuts", "Pesto"})
+
+
+def ai_recipe(title, minutes):
+    return {
+        "title": title, "short_description": "", "cook_time_minutes": minutes, "fridge_life_days": 2,
+        "difficulty": "easy", "servings": 2,
+        "ingredients": [{"name": "Pasta", "graph_name": "Pasta", "amount": "200 g", "amount_g": 200, "optional": False}],
+        "detailed_steps": ["Cook."],
+    }
+
+
+class FilterTests(GraphTestCase):
+    def setUp(self):
+        super().setUp()
+        for name, qty, unit, days in [("Eggs", 10, "pcs", 3), ("Milk", 1, "l", 2), ("Potato", 2, "kg", 30),
+                                      ("Chicken breast", 600, "g", 2), ("Rice", 1, "kg", 200), ("Pasta", 500, "g", 200)]:
+            self.add_product(name, qty, unit, days)
+
+    def test_seed_has_enough_recipes_per_meal(self):
+        rows = store.run("MATCH (r:Recipe)-[:SUITS]->(m:MealType) WHERE r.owner_id IS NULL RETURN m.name AS meal, count(r) AS n")
+        counts = {r["meal"]: r["n"] for r in rows}
+        for meal in ("breakfast", "lunch", "dinner"):
+            self.assertGreaterEqual(counts.get(meal, 0), 12, meal)
+
+    @override_settings(OPENAI_API_KEY="")
+    def test_offline_time_range_and_meal_are_hard_filters(self):
+        data = self.client.post("/recipes/generate/", {"time": "20-40", "meal": "dinner"}, format="json").data
+        self.assertEqual(len(data["recipes"]), 4)
+        for recipe in data["recipes"]:
+            self.assertTrue(20 <= recipe["cook_time_minutes"] <= 40, recipe["title"])
+            self.assertIn("dinner", recipe["meals"])
+        breakfast = self.client.post("/recipes/generate/", {"time": "0-20", "meal": "breakfast"}, format="json").data
+        for recipe in breakfast["recipes"]:
+            self.assertLessEqual(recipe["cook_time_minutes"], 20)
+            self.assertIn("breakfast", recipe["meals"])
+        long = self.client.post("/recipes/generate/", {"time": "60-120"}, format="json").data
+        self.assertTrue(all(60 <= r["cook_time_minutes"] <= 120 for r in long["recipes"]))
+
+    @override_settings(OPENAI_API_KEY="")
+    def test_suggest_again_never_repeats_the_series(self):
+        shown = []
+        for _ in range(3):
+            data = self.client.post("/recipes/generate/", {"meal": "breakfast", "exclude": shown}, format="json").data
+            titles = [r["title"] for r in data["recipes"]]
+            self.assertFalse(set(titles) & set(shown))
+            shown += titles
+        self.assertEqual(len(shown), len(set(shown)))
+
+    @override_settings(OPENAI_API_KEY="")
+    def test_fewer_than_four_is_reported(self):
+        data = self.client.post("/recipes/generate/", {"time": "0-20", "meal": "lunch"}, format="json").data
+        self.assertTrue(all(r["cook_time_minutes"] <= 20 and "lunch" in r["meals"] for r in data["recipes"]))
+        self.assertEqual(data["fewer"], len(data["recipes"]) < 4)
+
+    @override_settings(OPENAI_API_KEY="test-key")
+    @patch("inventory.ai.generate_recipes")
+    def test_ai_recipes_outside_the_range_are_dropped_and_retried(self, mock_generate):
+        mock_generate.side_effect = [
+            ([ai_recipe("Quick pasta", 25), ai_recipe("Slow ragu", 120), ai_recipe("Pasta salad", 30)], None),
+            ([ai_recipe("Pasta frittata", 35)], None),
+        ]
+        data = self.client.post("/recipes/generate/", {"time": "20-40", "meal": "dinner", "exclude": ["Old dish"]}, format="json").data
+        self.assertEqual(mock_generate.call_count, 2)
+        first_prompt = mock_generate.call_args_list[0][0][0]
+        self.assertIn("must be 20-40 minutes", first_prompt)
+        self.assertIn("MEAL (hard requirement): DINNER", first_prompt)
+        self.assertIn("Old dish", first_prompt)
+        self.assertEqual(mock_generate.call_args_list[0][1]["count"], 3)  # + 1 graph classic
+        retry_prompt = mock_generate.call_args_list[1][0][0]
+        self.assertIn("Slow ragu (120 min)", retry_prompt)
+        titles = [r["title"] for r in data["recipes"]]
+        self.assertEqual(len(titles), 4)
+        self.assertNotIn("Slow ragu", titles)
+        self.assertEqual(titles[:3], ["Quick pasta", "Pasta salad", "Pasta frittata"])
+        self.assertEqual(data["recipes"][3]["source"], "seed")
+        self.assertTrue(all(20 <= r["cook_time_minutes"] <= 40 for r in data["recipes"]))
+        self.assertEqual(data["recipes"][0]["meals"], ["dinner"])
+
+    @override_settings(OPENAI_API_KEY="")
+    def test_saved_ai_recipe_gets_the_meal_tag(self):
+        recipe = {**ai_recipe("Morning pasta", 15), "source": "ai", "meals": ["breakfast"]}
+        rid = self.client.post("/recipes/save/", {"recipe": recipe}, format="json").data["rid"]
+        row = S.recipe_by_rid(self.user.id, rid)
+        self.assertEqual(row["meals"], ["breakfast"])
+        self.assertEqual(row["fridge_life_days"], 2)
 
 
 @override_settings(OPENAI_API_KEY="")

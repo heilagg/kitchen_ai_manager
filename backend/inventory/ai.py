@@ -95,6 +95,7 @@ RECIPE_SCHEMA = {
         "title": {"type": "string"},
         "short_description": {"type": "string"},
         "cook_time_minutes": {"type": "integer"},
+        "fridge_life_days": {"type": "integer"},
         "difficulty": {"type": "string", "enum": ["easy", "medium", "hard"]},
         "servings": {"type": "integer"},
         "serving_weight_g": {"type": "integer"},
@@ -118,7 +119,7 @@ RECIPE_SCHEMA = {
         "detailed_steps": {"type": "array", "items": {"type": "string"}},
     },
     "required": [
-        "title", "short_description", "cook_time_minutes", "difficulty", "servings", "serving_weight_g",
+        "title", "short_description", "cook_time_minutes", "fridge_life_days", "difficulty", "servings", "serving_weight_g",
         "nutrition_per_100g", "nutrition_per_serving", "ingredients", "detailed_steps",
     ],
 }
@@ -140,7 +141,11 @@ _RULES = """Rules:
 - Do not repeat dishes cooked in the last 7 days or marked 'not for me'. Use highly rated dishes as a hint about taste.
 - For each ingredient set graph_name to the exact matching name from GRAPH INGREDIENT NAMES (English), or "" if none fits.
 - amount_g is the realistic weight in grams (for liquids, ml = g). amount is a readable amount like "2 pcs" or "200 g".
-- Respect the time limit. Steps must be clear and detailed so a home cook gets an edible, appealing dish.
+- cook_time_minutes is the TOTAL time including preparation. If a TIME range is given, every recipe must fit it.
+- If a MEAL is given, every recipe must be a typical dish for that meal.
+- fridge_life_days: how many days the cooked dish keeps in a fridge (soups, stews, plov ~3; dressed salads 1; fried fish 1-2; eggs 1).
+- amounts and servings: write the recipe for the number of servings you set in servings.
+- Steps must be clear and detailed so a home cook gets an edible, appealing dish.
 - KBJU means calories, protein, fat, carbs.
 - Return JSON only."""
 

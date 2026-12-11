@@ -1,19 +1,24 @@
 import React, { useState } from "react";
-import { CalendarDays, ChefHat, Clock, Network, WifiOff } from "lucide-react";
+import { CalendarDays, ChefHat, Clock, Network, RefreshCw, WifiOff } from "lucide-react";
 import PlanView from "./PlanView";
 import GraphBadge from "./GraphBadge";
 import { WhyPanel } from "./GraphPath";
 import { nutritionText } from "../utils";
+import { fmt } from "../i18n";
 
-const TIME_OPTIONS = ["", "20", "40", "60"];
+export const TIME_OPTIONS = ["", "0-20", "20-40", "40-60", "60-120"];
+export const MEAL_OPTIONS = ["", "breakfast", "lunch", "dinner"];
 
 export default function CookPanel({
   t,
   people,
   selectedPeople,
   setSelectedPeople,
-  maxMinutes,
-  setMaxMinutes,
+  timeRange,
+  setTimeRange,
+  meal,
+  setMeal,
+  onSuggestAgain,
   wish,
   setWish,
   result,
@@ -65,10 +70,25 @@ export default function CookPanel({
               <button
                 type="button"
                 key={value || "any"}
-                className={`chip ${maxMinutes === value ? "on" : ""}`}
-                onClick={() => setMaxMinutes(value)}
+                className={`chip ${timeRange === value ? "on" : ""}`}
+                onClick={() => setTimeRange(value)}
               >
-                {value ? `${t.upTo} ${value} ${t.min}` : t.anyTime}
+                {t.timeOptions[value || "any"]}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="control-group">
+          <span className="control-label">{t.mealLabel}</span>
+          <div className="chip-row">
+            {MEAL_OPTIONS.map((value) => (
+              <button
+                type="button"
+                key={value || "any"}
+                className={`chip ${meal === value ? "on" : ""}`}
+                onClick={() => setMeal(value)}
+              >
+                {t.mealOptions[value || "any"]}
               </button>
             ))}
           </div>
@@ -95,6 +115,11 @@ export default function CookPanel({
           {ctx.allergens.length > 0 && <span>{ctx.allergens.join(", ")}: {ctx.forbidden_count} {t.ctxForbidden}</span>}
           <span>{ctx.substitutes_at_home} {t.ctxSubs}</span>
           {ctx.recently_cooked.length > 0 && <span>{ctx.recently_cooked.length} {t.ctxRecent}</span>}
+        </div>
+      )}
+      {result?.fewer && (
+        <div className="offline-note">
+          {fmt(t.fewerRecipes, { n: result.recipes.length })}
         </div>
       )}
       {result?.mode === "offline" && (
@@ -146,6 +171,13 @@ export default function CookPanel({
           </article>
         ))}
       </div>
+      {result?.recipes?.length > 0 && (
+        <div className="again-row">
+          <button className="secondary" onClick={onSuggestAgain} disabled={loading || planning}>
+            <RefreshCw size={16} /> {loading ? t.thinking : t.suggestAgain}
+          </button>
+        </div>
+      )}
     </section>
   );
 }
