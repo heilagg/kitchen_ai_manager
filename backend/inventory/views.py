@@ -9,10 +9,9 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.throttling import UserRateThrottle
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .ai import estimate_expiration_date, generate_recipes
+from .ai import estimate_expiration_date
 from .analytics import build_admin_metrics
 from .models import AdminActionLog, AIUsageLog, Product, RecipeRecommendation, UserProfile
 from .pricing import estimated_cost
@@ -67,61 +66,6 @@ class ProductViewSet(viewsets.ModelViewSet):
                     total_tokens=usage["total_tokens"],
                     estimated_cost=estimated_cost(usage["input_tokens"], usage["output_tokens"]),
                 )
-
-
-class RecipeThrottle(UserRateThrottle):
-    scope = "recipes"
-
-
-class RecipeViewSet(viewsets.ViewSet):
-    permission_classes = [IsAuthenticated]
-    throttle_classes = [RecipeThrottle]
-
-    def list(self, request):
-        profile, _ = UserProfile.objects.get_or_create(user=request.user)
-        products = Product.objects.filter(user=request.user).order_by("expiration_date")
-        language = request.query_params.get("lang", "en")
-        if language not in ["en", "ru"]:
-            language = "en"
-        try:
-            recipes, usage = generate_recipes(products, profile, language)
-        except ValueError as exc:
-            return Response({"detail": str(exc)}, status=400)
-        except Exception:
-            logger.exception("Recipe generation failed for user %s", request.user.id)
-            return Response(
-                {"detail": "Recipe generation is temporarily unavailable."},
-                status=502,
-            )
-
-        expiring_names = set(
-            products.filter(
-                expiration_date__isnull=False,
-                expiration_date__lte=timezone.localdate() + timezone.timedelta(days=3),
-            ).values_list("name", flat=True)
-        )
-        if usage:
-            AIUsageLog.objects.create(
-                user=request.user,
-                feature_name="recipe_recommendation",
-                input_tokens=usage["input_tokens"],
-                output_tokens=usage["output_tokens"],
-                total_tokens=usage["total_tokens"],
-                estimated_cost=estimated_cost(usage["input_tokens"], usage["output_tokens"]),
-            )
-        for recipe in recipes:
-            ingredient_names = [item.get("name", "").lower() for item in recipe.get("ingredients", [])]
-            used_expiring_count = sum(
-                1 for name in expiring_names if any(name.lower() in ingredient for ingredient in ingredient_names)
-            )
-            RecipeRecommendation.objects.create(
-                user=request.user,
-                recipe_title=recipe.get("title", "AI Recipe")[:150],
-                used_expiring_products_count=used_expiring_count,
-                was_selected=False,
-            )
-
-        return Response(recipes)
 
 
 @api_view(["GET", "PUT"])

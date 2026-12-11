@@ -65,7 +65,7 @@ def estimate_expiration_date(product_name):
     }
 
     try:
-        data, usage = _ask_openai_json(prompt, schema, "expiration_estimate")
+        data, usage = ask_openai_json(prompt, schema, "expiration_estimate")
         days = max(1, min(365, int(data["days_until_expiration"])))
         return today + timedelta(days=days), data["reason"][:255], usage
     except Exception as exc:
@@ -76,121 +76,117 @@ def estimate_expiration_date(product_name):
         )
 
 
-def generate_recipes(products, profile, language="en"):
-    product_data = [product_to_dict(product) for product in products]
-    if not product_data:
-        return [], None
+_NUTRITION = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "calories": {"type": "integer"},
+        "protein": {"type": "number"},
+        "fat": {"type": "number"},
+        "carbs": {"type": "number"},
+    },
+    "required": ["calories", "protein", "fat", "carbs"],
+}
 
+RECIPE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "title": {"type": "string"},
+        "short_description": {"type": "string"},
+        "cook_time_minutes": {"type": "integer"},
+        "difficulty": {"type": "string", "enum": ["easy", "medium", "hard"]},
+        "servings": {"type": "integer"},
+        "serving_weight_g": {"type": "integer"},
+        "nutrition_per_100g": _NUTRITION,
+        "nutrition_per_serving": _NUTRITION,
+        "ingredients": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "name": {"type": "string"},
+                    "graph_name": {"type": "string"},
+                    "amount": {"type": "string"},
+                    "amount_g": {"type": "number"},
+                    "optional": {"type": "boolean"},
+                },
+                "required": ["name", "graph_name", "amount", "amount_g", "optional"],
+            },
+        },
+        "detailed_steps": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": [
+        "title", "short_description", "cook_time_minutes", "difficulty", "servings", "serving_weight_g",
+        "nutrition_per_100g", "nutrition_per_serving", "ingredients", "detailed_steps",
+    ],
+}
+
+RECIPES_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {"recipes": {"type": "array", "items": RECIPE_SCHEMA}},
+    "required": ["recipes"],
+}
+
+_RULES = """Rules:
+- Suggest real, familiar home dishes people actually cook (soups, pastas, stir-fries, omelettes, salads, bakes, plov, syrniki and similar). No odd fusion just to use everything up.
+- Use the products marked [USE FIRST] first. A recipe may use only a subset of what is at home.
+- NEVER use any ingredient listed under NEVER USE, and respect every diet and dislike. If a classic dish needs a forbidden ingredient, use a safe substitute from the graph.
+- Prefer ingredients that are at home or staples. You may add a few common missing ingredients.
+- When an ingredient is missing but a KNOWN SUBSTITUTE is at home, use the substitute.
+- Do not repeat dishes cooked in the last 7 days or marked 'not for me'. Use highly rated dishes as a hint about taste.
+- For each ingredient set graph_name to the exact matching name from GRAPH INGREDIENT NAMES (English), or "" if none fits.
+- amount_g is the realistic weight in grams (for liquids, ml = g). amount is a readable amount like "2 pcs" or "200 g".
+- Respect the time limit. Steps must be clear and detailed so a home cook gets an edible, appealing dish.
+- KBJU means calories, protein, fat, carbs.
+- Return JSON only."""
+
+
+def generate_recipes(context_text, vocabulary, language="en", count=3):
+    """Ask the AI for recipes, grounded in the graph context subgraph."""
     if not settings.OPENAI_API_KEY:
         raise ValueError("OPENAI_API_KEY is not configured on the backend.")
-
     language_name = "Russian" if language == "ru" else "English"
-    prompt = f"""
-Generate 3 real, well-known home recipes in {language_name} that a normal person would actually want to cook, based on the available products below.
+    prompt = f"""You are the cook. The kitchen knowledge graph gives you this context:
 
-User preferences:
-- Diet: {profile.diet or "not specified"}
-- Allergies: {profile.allergies or "not specified"}
+{context_text}
 
-Available products JSON:
-{json.dumps(product_data, ensure_ascii=False)}
+GRAPH INGREDIENT NAMES: {", ".join(vocabulary)}
 
-Rules:
-- Only suggest realistic, familiar dishes that people actually cook at home (classic soups, pastas, stir-fries, omelettes, salads, rice/grain bowls, sandwiches, bakes, and similar). Do not invent unusual fusion dishes or force ingredients together that don't normally go together just to use up everything in the list.
-- Prefer recipes that use products marked "expiring_soon" or "low_stock" first, but it is fine and expected for a recipe to use only a subset of the available products - never combine ingredients in an unrealistic way just to include more of them.
-- You may add a small number of common missing ingredients (salt, oil, basic spices, and similar staples) needed to make the dish realistic, and mark them with status "missing". Do not invent missing ingredients that would make the dish unusual.
-- Ingredients that are available but low_stock or expiring_soon must keep that status.
-- Prefer quick, everyday recipes: aim for cook_time_minutes under 45 unless the dish genuinely needs longer (a stew or a bake, for example), and keep the ingredient list and steps practical for a home cook, not a restaurant kitchen.
-- Every recipe must include title, ingredients, cook time, difficulty, servings, serving weight, KBJU per 100 g, KBJU per serving, and clear, detailed step-by-step cooking instructions that produce a genuinely edible, appealing result a person would recognize as a real dish.
-- KBJU means calories, protein, fat, carbs. If language is English, use the label "nutrition"; if Russian, use "КБЖУ".
-- Give realistic gram amounts for ingredients and portions.
-- Return JSON only.
+Write {count} different recipes in {language_name} (titles, names, steps in {language_name}; graph_name stays English).
+{_RULES}
 """
-
-    schema = {
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {
-            "recipes": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "properties": {
-                        "id": {"type": "string"},
-                        "title": {"type": "string"},
-                        "cook_time_minutes": {"type": "integer"},
-                        "difficulty": {"type": "string", "enum": ["easy", "medium", "hard"]},
-                        "servings": {"type": "integer"},
-                        "serving_weight_g": {"type": "integer"},
-                        "nutrition_per_100g": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "properties": {
-                                "calories": {"type": "integer"},
-                                "protein": {"type": "number"},
-                                "fat": {"type": "number"},
-                                "carbs": {"type": "number"},
-                            },
-                            "required": ["calories", "protein", "fat", "carbs"],
-                        },
-                        "nutrition_per_serving": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "properties": {
-                                "calories": {"type": "integer"},
-                                "protein": {"type": "number"},
-                                "fat": {"type": "number"},
-                                "carbs": {"type": "number"},
-                            },
-                            "required": ["calories", "protein", "fat", "carbs"],
-                        },
-                        "ingredients": {
-                            "type": "array",
-                            "items": {
-                                "type": "object",
-                                "additionalProperties": False,
-                                "properties": {
-                                    "name": {"type": "string"},
-                                    "amount": {"type": "string"},
-                                    "status": {
-                                        "type": "string",
-                                        "enum": ["available", "missing", "low_stock", "expiring_soon", "estimated_expiration"],
-                                    },
-                                },
-                                "required": ["name", "amount", "status"],
-                            },
-                        },
-                        "short_description": {"type": "string"},
-                        "detailed_steps": {
-                            "type": "array",
-                            "items": {"type": "string"},
-                        },
-                    },
-                    "required": [
-                        "id",
-                        "title",
-                        "cook_time_minutes",
-                        "difficulty",
-                        "servings",
-                        "serving_weight_g",
-                        "nutrition_per_100g",
-                        "nutrition_per_serving",
-                        "ingredients",
-                        "short_description",
-                        "detailed_steps",
-                    ],
-                },
-            }
-        },
-        "required": ["recipes"],
-    }
-
-    data, usage = _ask_openai_json(prompt, schema, "recipe_recommendations")
-    return data.get("recipes", []), usage
+    data, usage = ask_openai_json(prompt, RECIPES_SCHEMA, "recipe_recommendations")
+    return data.get("recipes", [])[:count], usage
 
 
-def _ask_openai_json(prompt, schema, name):
+def repair_recipe(recipe, explanation, context_text, vocabulary, language="en"):
+    """One repair round: the graph found a safety problem; ask the AI to fix it."""
+    language_name = "Russian" if language == "ru" else "English"
+    clean = {k: v for k, v in recipe.items() if k in RECIPE_SCHEMA["properties"]}
+    prompt = f"""The kitchen graph checked this recipe and found ingredients that are unsafe for the people eating:
+{explanation}
+
+Rewrite the recipe so it contains none of the unsafe ingredients, preferably using the safe replacements named above.
+Keep the dish recognizable, update amounts and steps. Answer in {language_name}.
+
+Context:
+{context_text}
+
+GRAPH INGREDIENT NAMES: {", ".join(vocabulary)}
+
+Recipe JSON:
+{json.dumps(clean, ensure_ascii=False)}
+
+{_RULES}
+"""
+    data, usage = ask_openai_json(prompt, RECIPE_SCHEMA, "recipe_repair")
+    return data, usage
+
+
+def ask_openai_json(prompt, schema, name):
     from openai import OpenAI
 
     client = OpenAI(api_key=settings.OPENAI_API_KEY)
@@ -220,3 +216,6 @@ def _ask_openai_json(prompt, schema, name):
             "total_tokens": getattr(response.usage, "total_tokens", 0) or 0,
         }
     return json.loads(response.output_text), usage
+
+
+_ask_openai_json = ask_openai_json  # backwards-compatible name

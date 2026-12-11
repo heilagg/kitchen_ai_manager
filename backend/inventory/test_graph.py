@@ -1,0 +1,301 @@
+"""Tests for the Relate graph layer: seed, context, validation, memory, fallback, auth."""
+
+import os
+import shutil
+import tempfile
+from datetime import date, timedelta
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.contrib.auth.models import User
+from django.test import override_settings
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from .graph import queries as Q
+from .graph import service as S
+from .graph import store
+from .graph.matching import match_ingredient
+from .graph.seed import seed_knowledge
+from .models import Product, UserProfile
+
+_TMP = None
+
+
+def setUpModule():
+    global _TMP
+    _TMP = tempfile.mkdtemp(prefix="kitchen-graph-test-")
+    store.configure(os.path.join(_TMP, "test.rl"), create=True)
+    seed_knowledge()
+
+
+def tearDownModule():
+    store.close()
+    store.configure()  # back to settings.RELATE_STORE_PATH (not opened until used)
+    shutil.rmtree(_TMP, ignore_errors=True)
+
+
+def reset_user_graph():
+    store.run(Q.RESET_USER_NODES)
+    store.run(Q.RESET_USER_RECIPES)
+    S.forget_ensured()
+
+
+class GraphTestCase(APITestCase):
+    def setUp(self):
+        reset_user_graph()
+        self.user = User.objects.create_user(username="cook", password="password123")
+        self.client.force_authenticate(user=self.user)
+        S.ensure_user(self.user)
+
+    def add_product(self, name, quantity, unit, days):
+        with self.captureOnCommitCallbacks(execute=True):
+            return Product.objects.create(
+                user=self.user, name=name, quantity=quantity, unit=unit,
+                expiration_date=date.today() + timedelta(days=days),
+            )
+
+    def add_friend_with_nut_allergy(self):
+        person, _ = S.save_person(self.user.id, {"name": "Aigerim", "allergies": ["nuts"]})
+        return person
+
+
+class SeedTests(GraphTestCase):
+    def test_seed_creates_store_with_knowledge(self):
+        self.assertTrue(os.path.exists(store.path))
+        counts = S.stats()["labels"]
+        self.assertGreaterEqual(counts["Ingredient"], 80)
+        self.assertGreaterEqual(counts["Recipe"], 40)
+        self.assertEqual(counts["Allergen"], 14)
+        self.assertGreaterEqual(counts["Diet"], 5)
+
+    def test_seed_is_idempotent(self):
+        before = S.stats()
+        seed_knowledge()
+        self.assertEqual(before, S.stats())
+
+    def test_matching_handles_ru_and_en_names(self):
+        self.assertEqual(match_ingredient("помидоры черри", remember=False), "Tomato")
+        self.assertEqual(match_ingredient("Tomatoes", remember=False), "Tomato")
+        self.assertEqual(match_ingredient("молоко 2.5%", remember=False), "Milk")
+        self.assertEqual(match_ingredient("кедровые орехи", remember=False), "Pine nuts")
+
+
+class ContextTests(GraphTestCase):
+    def test_context_contains_expiring_products_and_selected_allergies(self):
+        self.add_product("Шпинат", 200, "g", 1)
+        self.add_product("Pasta", 500, "g", 60)
+        friend = self.add_friend_with_nut_allergy()
+        ctx = S.build_context(self.user, [S.self_pid(self.user.id), friend["pid"]])
+        self.assertEqual([p["ingredient"] for p in ctx["expiring"]], ["Spinach"])
+        self.assertIn("Tree nuts", S.context_summary(ctx)["allergens"])
+        self.assertIn("Pine nuts", {f["ingredient"] for f in ctx["forbidden"]})
+        text = S.context_text(ctx)
+        self.assertIn("[USE FIRST]", text)
+        self.assertIn("Aigerim: allergic to Tree nuts", text)
+
+    def test_unselected_person_is_not_in_context(self):
+        self.add_friend_with_nut_allergy()
+        ctx = S.build_context(self.user, [S.self_pid(self.user.id)])
+        self.assertEqual(ctx["forbidden"], [])
+
+
+def pesto_recipe():
+    return {
+        "title": "Pesto pasta",
+        "ingredients": [
+            {"name": "Pasta", "graph_name": "Pasta", "amount": "200 g", "amount_g": 200, "optional": False},
+            {"name": "Pine nuts", "graph_name": "Pine nuts", "amount": "30 g", "amount_g": 30, "optional": False},
+            {"name": "Basil", "graph_name": "Basil", "amount": "40 g", "amount_g": 40, "optional": False},
+        ],
+        "detailed_steps": ["Blend basil and pine nuts.", "Toss with pasta."],
+    }
+
+
+class ValidationTests(GraphTestCase):
+    def setUp(self):
+        super().setUp()
+        self.add_product("Pasta", 500, "g", 60)
+        self.add_product("Sunflower seeds", 100, "g", 60)
+        self.friend = self.add_friend_with_nut_allergy()
+        self.pids = [S.self_pid(self.user.id), self.friend["pid"]]
+
+    def test_allergen_path_is_found_and_substitute_suggested(self):
+        ctx = S.build_context(self.user, self.pids)
+        recipe, conflicts = S.validate_recipe(ctx, pesto_recipe())
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0]["ingredient"], "Pine nuts")
+        self.assertEqual(conflicts[0]["allergen"], "Tree nuts")
+        self.assertEqual(conflicts[0]["safe_substitutes"][0]["substitute"], "Sunflower seeds")  # at home
+        path = [seg.get("n") or seg.get("r") for seg in recipe["graph"]["paths"][0]["segments"]]
+        self.assertIn(["Pine nuts", "CONTAINS", "Tree nuts", "ALLERGIC_TO", "Aigerim"], [path])
+
+        ok, fixes = S.apply_substitutions(recipe, conflicts)
+        self.assertTrue(ok)
+        recipe, still = S.validate_recipe(ctx, recipe)
+        self.assertEqual(still, [])
+        self.assertEqual(S.finalize(ctx, recipe, still, original_conflicts=conflicts)["graph"]["status"], "fixed")
+        self.assertIn("sunflower seeds", recipe["detailed_steps"][0])
+
+    def test_keyword_safety_net_for_unknown_ingredient(self):
+        ctx = S.build_context(self.user, self.pids)
+        recipe = {"title": "Cookies", "ingredients": [{"name": "macadamia crumble", "graph_name": "", "amount_g": 20}], "detailed_steps": []}
+        _recipe, conflicts = S.validate_recipe(ctx, recipe)
+        self.assertEqual(conflicts[0]["allergen"], "Tree nuts")
+
+    def test_no_conflict_when_allergic_person_not_selected(self):
+        ctx = S.build_context(self.user, [S.self_pid(self.user.id)])
+        _recipe, conflicts = S.validate_recipe(ctx, pesto_recipe())
+        self.assertEqual(conflicts, [])
+
+    def test_missing_ingredient_uses_substitute_at_home(self):
+        self.add_product("Olive oil", 500, "ml", 200)
+        ctx = S.build_context(self.user, self.pids)
+        recipe = {"title": "x", "ingredients": [{"name": "Butter", "graph_name": "Butter", "amount_g": 50}], "detailed_steps": []}
+        recipe, _ = S.validate_recipe(ctx, recipe)
+        item = recipe["ingredients"][0]
+        self.assertEqual(item["availability"], "substitute")
+        self.assertEqual(item["substitute"]["ingredient"], "Olive oil")
+        self.assertEqual(item["deduct"][0]["amount"], 40.0)  # ratio 0.8
+
+
+@override_settings(OPENAI_API_KEY="test-key")
+class AIPipelineTests(GraphTestCase):
+    def setUp(self):
+        super().setUp()
+        self.add_product("Pasta", 500, "g", 60)
+        self.friend = self.add_friend_with_nut_allergy()
+
+    @patch("inventory.ai.repair_recipe")
+    @patch("inventory.ai.generate_recipes")
+    def test_ai_recipe_with_allergen_is_repaired_by_ai(self, mock_generate, mock_repair):
+        mock_generate.return_value = ([pesto_recipe()], {"input_tokens": 10, "output_tokens": 5, "total_tokens": 15})
+        fixed = pesto_recipe()
+        fixed["ingredients"][1] = {"name": "Sunflower seeds", "graph_name": "Sunflower seeds", "amount": "30 g", "amount_g": 30, "optional": False}
+        mock_repair.return_value = (fixed, None)
+        response = self.client.post("/recipes/generate/", {"people": [S.self_pid(self.user.id), self.friend["pid"]]}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["mode"], "ai")
+        recipe = response.data["recipes"][0]
+        self.assertEqual(recipe["graph"]["status"], "fixed")
+        self.assertIn("Pine nuts", mock_repair.call_args[0][1])  # the explanation names the graph path
+        self.assertTrue(recipe["graph"]["fixes"])
+
+    @patch("inventory.ai.repair_recipe", side_effect=RuntimeError("down"))
+    @patch("inventory.ai.generate_recipes")
+    def test_repair_failure_falls_back_to_graph_substitution(self, mock_generate, _repair):
+        mock_generate.return_value = ([pesto_recipe()], None)
+        response = self.client.post("/recipes/generate/", {"people": [S.self_pid(self.user.id), self.friend["pid"]]}, format="json")
+        recipe = response.data["recipes"][0]
+        self.assertEqual(recipe["graph"]["status"], "fixed")
+        self.assertNotIn("Pine nuts", [i["graph_name"] for i in recipe["ingredients"]])
+
+    @patch("inventory.ai.generate_recipes", side_effect=RuntimeError("openai is down"))
+    def test_openai_error_falls_back_to_offline(self, _generate):
+        response = self.client.post("/recipes/generate/", {}, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["mode"], "offline")
+        self.assertEqual(response.data["notice"], "ai_failed")
+        self.assertTrue(response.data["recipes"])
+
+
+@override_settings(OPENAI_API_KEY="")
+class OfflineTests(GraphTestCase):
+    def test_offline_recommendations_without_key(self):
+        self.add_product("Шпинат", 200, "g", 1)
+        self.add_product("Eggs", 6, "pcs", 2)
+        self.add_product("Feta", 150, "g", 3)
+        with patch("inventory.ai.generate_recipes") as mock_generate:
+            response = self.client.post("/recipes/generate/", {"lang": "en"}, format="json")
+            mock_generate.assert_not_called()
+        self.assertEqual(response.data["mode"], "offline")
+        self.assertEqual(response.data["notice"], "no_key")
+        recipes = response.data["recipes"]
+        self.assertEqual(len(recipes), 3)
+        self.assertIn("Spinach and feta scrambled eggs", [r["title"] for r in recipes])
+        self.assertTrue(all(r["graph"]["status"] != "blocked" for r in recipes))
+        self.assertTrue(recipes[0]["graph"]["paths"])
+
+    def test_offline_never_returns_unsafe_recipe(self):
+        self.add_product("Pasta", 500, "g", 60)
+        self.add_product("Parmesan", 100, "g", 20)
+        friend = self.add_friend_with_nut_allergy()
+        response = self.client.post("/recipes/generate/", {"people": [friend["pid"]], "wish": "pesto"}, format="json")
+        for recipe in response.data["recipes"]:
+            names = {i["graph_name"] for i in recipe["ingredients"]}
+            self.assertFalse(names & {"Pine nuts", "Walnuts", "Almonds", "Hazelnuts", "Pesto"})
+
+
+@override_settings(OPENAI_API_KEY="")
+class CookedItTests(GraphTestCase):
+    def test_cooking_deducts_products_and_remembers(self):
+        pasta = self.add_product("Pasta", 500, "g", 60)
+        eggs = self.add_product("Eggs", 2, "pcs", 2)
+        recipe = {"title": "Quick carbonara", "rid": None, "source": "ai", "ingredients": [
+            {"name": "Pasta", "graph_name": "Pasta", "amount_g": 200},
+            {"name": "Eggs", "graph_name": "Eggs", "amount_g": 110},
+        ], "detailed_steps": ["Cook."]}
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post("/recipes/cook/", {
+                "recipe": recipe,
+                "deductions": [{"product_id": pasta.id, "amount": 200}, {"product_id": eggs.id, "amount": 2}],
+                "stars": 5,
+            }, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        pasta.refresh_from_db()
+        eggs.refresh_from_db()
+        self.assertEqual(pasta.quantity, Decimal("300"))
+        self.assertEqual(eggs.quantity, Decimal("0"))
+        self.assertEqual(eggs.status, "used")
+
+        mine = self.client.get("/recipes/mine/").data
+        self.assertEqual(mine[0]["title"], "Quick carbonara")
+        self.assertEqual(mine[0]["times_cooked"], 1)
+        self.assertEqual(mine[0]["stars"], 5)
+        # the graph remembers: next context lists it as recently cooked and liked
+        ctx = S.build_context(self.user, [S.self_pid(self.user.id)])
+        self.assertIn("Quick carbonara", S.context_summary(ctx)["recently_cooked"])
+        self.assertIn("Quick carbonara", S.context_summary(ctx)["liked"])
+        # used-up eggs are no longer "at home"
+        self.assertNotIn("Eggs", ctx["kitchen"].by_ingredient)
+
+    def test_save_and_reject_are_remembered(self):
+        rid = self.client.post("/recipes/save/", {"recipe": {"rid": "seed:borsch"}}, format="json").data["rid"]
+        self.assertEqual(rid, "seed:borsch")
+        self.client.post("/recipes/reject/", {"recipe": {"rid": "seed:olivier"}}, format="json")
+        ctx = S.build_context(self.user, [S.self_pid(self.user.id)])
+        self.assertIn("Olivier salad", [r["title"] for r in ctx["rejected"]])
+        self.assertTrue(any(r["rid"] == "seed:borsch" and r["saved"] for r in self.client.get("/recipes/mine/").data))
+
+
+class AuthAndIsolationTests(GraphTestCase):
+    def test_graph_endpoints_require_jwt(self):
+        self.client.force_authenticate(user=None)
+        for method, url in [("post", "/recipes/generate/"), ("post", "/recipes/cook/"), ("get", "/people/"),
+                            ("get", "/recipes/mine/"), ("get", "/graph/stats/")]:
+            self.assertEqual(getattr(self.client, method)(url).status_code, status.HTTP_401_UNAUTHORIZED, url)
+
+    def test_users_do_not_see_each_others_graph_data(self):
+        friend = self.add_friend_with_nut_allergy()
+        rid = S.upsert_user_recipe(self.user.id, {"title": "Secret soup", "ingredients": [], "detailed_steps": []})
+        other = User.objects.create_user(username="other", password="password123")
+        self.client.force_authenticate(user=other)
+        people = self.client.get("/people/").data
+        self.assertEqual([p["name"] for p in people], ["other"])
+        self.assertEqual(self.client.put(f"/people/{friend['pid']}/", {"name": "x"}, format="json").status_code, 404)
+        self.assertEqual(self.client.post("/recipes/rate/", {"rid": rid, "stars": 1}, format="json").status_code, 400)
+        self.assertEqual(self.client.get("/recipes/mine/").data, [])
+        self.assertEqual(self.client.post("/recipes/repeat/", {"rid": rid}, format="json").status_code, 400)
+
+    def test_people_crud_and_legacy_profile_migration(self):
+        reset_user_graph()
+        UserProfile.objects.update_or_create(user=self.user, defaults={"allergies": "peanuts, shrimp", "diet": "vegetarian"})
+        me = self.client.get("/people/").data[0]
+        self.assertEqual(sorted(me["allergies"]), ["Crustaceans", "Peanuts"])
+        self.assertEqual(me["diets"], ["Vegetarian"])
+        created = self.client.post("/people/", {"name": "Dana", "allergies": ["Milk"], "diets": ["Halal"], "dislikes": ["лук"]}, format="json")
+        self.assertEqual(created.status_code, 201)
+        self.assertEqual(created.data["person"]["dislikes"], ["Onion"])
+        pid = created.data["person"]["pid"]
+        self.assertEqual(self.client.delete(f"/people/{pid}/").status_code, 204)
+        self.assertEqual(len(self.client.get("/people/").data), 1)

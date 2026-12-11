@@ -125,7 +125,9 @@ def _migrate_profile(user):
     rows = run(Q.SELF_MIGRATED, {"pid": self_pid(user.id)})
     if rows and rows[0]["migrated"]:
         return
-    profile = getattr(user, "profile", None)
+    from ..models import UserProfile
+
+    profile = UserProfile.objects.filter(user=user).first()
     allergies, dislikes, diets = [], [], []
     if profile is not None:
         for word in re.split(r"[,;\n]+", profile.allergies or ""):

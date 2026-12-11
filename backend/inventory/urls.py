@@ -2,9 +2,9 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
+from . import graph_views as G
 from .views import (
     ProductViewSet,
-    RecipeViewSet,
     RegisterView,
     dashboard_view,
     logout_view,
@@ -13,7 +13,6 @@ from .views import (
 
 router = DefaultRouter()
 router.register("products", ProductViewSet, basename="products")
-router.register("recipes", RecipeViewSet, basename="recipes")
 
 urlpatterns = [
     path("auth/register", RegisterView.as_view(), name="register"),
@@ -22,6 +21,19 @@ urlpatterns = [
     path("auth/logout", logout_view, name="logout"),
     path("profile/", profile_view, name="profile"),
     path("dashboard/", dashboard_view, name="dashboard"),
+    path("recipes/", G.generate_view, name="recipes"),
+    path("recipes/generate/", G.generate_view, name="recipes_generate"),
+    path("recipes/cook/", G.cook_view, name="recipes_cook"),
+    path("recipes/save/", G.save_view, name="recipes_save"),
+    path("recipes/unsave/", G.unsave_view, name="recipes_unsave"),
+    path("recipes/reject/", G.reject_view, name="recipes_reject"),
+    path("recipes/rate/", G.rate_view, name="recipes_rate"),
+    path("recipes/mine/", G.my_recipes_view, name="recipes_mine"),
+    path("recipes/repeat/", G.repeat_view, name="recipes_repeat"),
+    path("people/", G.people_view, name="people"),
+    path("people/<str:pid>/", G.person_view, name="person"),
+    path("graph/vocab/", G.vocab_view, name="graph_vocab"),
+    path("graph/stats/", G.graph_stats_view, name="graph_stats"),
     path("", include(router.urls)),
 ]
 

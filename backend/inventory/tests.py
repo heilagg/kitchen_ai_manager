@@ -130,44 +130,6 @@ class ProductCRUDTests(APITestCase):
         )
 
 
-class RecipeEndpointTests(APITestCase):
-    def setUp(self):
-        self.user = User.objects.create_user(username="recipe_user", password="password123")
-        self.client.force_authenticate(user=self.user)
-        Product.objects.create(user=self.user, name="Tomato", unit="g", quantity="500")
-
-    @patch("inventory.views.generate_recipes")
-    def test_value_error_returns_400(self, mock_generate):
-        mock_generate.side_effect = ValueError("OPENAI_API_KEY is not configured on the backend.")
-        response = self.client.get("/recipes/")
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
-        self.assertEqual(
-            response.data["detail"], "OPENAI_API_KEY is not configured on the backend."
-        )
-
-    @patch("inventory.views.generate_recipes")
-    def test_generic_exception_returns_502_without_leaking_details(self, mock_generate):
-        mock_generate.side_effect = RuntimeError("secret internal traceback detail")
-        response = self.client.get("/recipes/")
-        self.assertEqual(response.status_code, status.HTTP_502_BAD_GATEWAY)
-        self.assertNotIn("secret internal traceback detail", str(response.data))
-        self.assertEqual(
-            response.data["detail"], "Recipe generation is temporarily unavailable."
-        )
-
-    @patch("inventory.views.generate_recipes")
-    def test_successful_generation_logs_usage_from_returned_tuple(self, mock_generate):
-        mock_generate.return_value = (
-            [{"title": "Tomato Salad", "ingredients": []}],
-            {"input_tokens": 100, "output_tokens": 40, "total_tokens": 140},
-        )
-        response = self.client.get("/recipes/")
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(
-            AIUsageLog.objects.filter(feature_name="recipe_recommendation").count(), 1
-        )
-
-
 class AdminMetricsTests(APITestCase):
     def setUp(self):
         self.regular_user = User.objects.create_user(username="regular", password="password123")

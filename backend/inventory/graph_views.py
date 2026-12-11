@@ -1,0 +1,263 @@
+"""API for graph-grounded recipes, cooking memory, people and graph stats."""
+
+import functools
+import logging
+from decimal import Decimal, InvalidOperation
+
+from django.db import transaction
+from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
+
+from .graph import GraphUnavailable
+from .graph import pipeline
+from .graph import service as S
+from .models import AIUsageLog, Product, RecipeRecommendation
+from .pricing import estimated_cost
+from .serializers import ProductSerializer
+
+logger = logging.getLogger(__name__)
+
+
+class RecipeThrottle(UserRateThrottle):
+    scope = "recipes"
+
+
+def graph_errors(view):
+    """Turn graph problems into clear JSON errors instead of a crashed page."""
+
+    @functools.wraps(view)
+    def wrapper(request, *args, **kwargs):
+        try:
+            return view(request, *args, **kwargs)
+        except GraphUnavailable as exc:
+            return Response({"detail": str(exc), "code": "graph_unavailable"}, status=503)
+        except (ValueError, LookupError) as exc:
+            return Response({"detail": str(exc)}, status=400)
+
+    return wrapper
+
+
+def _lang(value):
+    return value if value in ("en", "ru") else "en"
+
+
+def _int_or_none(value):
+    try:
+        value = int(value)
+        return value if value > 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _log_usage(user, feature, usages):
+    for usage in usages:
+        AIUsageLog.objects.create(
+            user=user,
+            feature_name=feature,
+            input_tokens=usage["input_tokens"],
+            output_tokens=usage["output_tokens"],
+            total_tokens=usage["total_tokens"],
+            estimated_cost=estimated_cost(usage["input_tokens"], usage["output_tokens"]),
+        )
+
+
+# ------------------------------------------------------------------ recipes
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+@throttle_classes([RecipeThrottle])
+@graph_errors
+def generate_view(request):
+    """Graph-grounded recipe suggestions.
+
+    POST {people: [pid], max_minutes: 20|40|60, wish: "...", lang: "en"|"ru"}
+    GET  ?lang=en  (defaults: cooking for me only)
+    """
+    data = request.data if request.method == "POST" else request.query_params
+    people = data.get("people") or []
+    if isinstance(people, str):
+        people = [p for p in people.split(",") if p]
+    result, usages = pipeline.generate(
+        request.user,
+        pids=people,
+        max_minutes=_int_or_none(data.get("max_minutes")),
+        wish=str(data.get("wish") or ""),
+        language=_lang(data.get("lang")),
+    )
+    _log_usage(request.user, "recipe_recommendation", usages)
+    for recipe in result["recipes"]:
+        RecipeRecommendation.objects.create(
+            user=request.user,
+            recipe_title=(recipe.get("title") or "Recipe")[:150],
+            used_expiring_products_count=len(recipe["graph"]["used_expiring"]),
+        )
+    return Response(result)
+
+
+def _owned_rid(user, rid):
+    if not rid or not S.recipe_by_rid(user.id, rid):
+        raise LookupError("Recipe not found.")
+    return rid
+
+
+def _remember(user, recipe):
+    """Return a rid for a recipe from the client (seed, own, or a new AI one)."""
+    if not isinstance(recipe, dict):
+        raise ValueError("recipe is required.")
+    rid = recipe.get("rid") or ""
+    if rid and S.recipe_by_rid(user.id, rid):
+        return rid
+    recipe = {**recipe, "rid": None}
+    return S.upsert_user_recipe(user.id, recipe, source=recipe.get("source") if recipe.get("source") in ("ai", "user") else "ai")
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def cook_view(request):
+    """"I cooked this": deduct products in Django, remember the cooking in the graph.
+
+    {recipe: {...}, deductions: [{product_id, amount}], stars: 1-5|null, people: [names]}
+    """
+    S.ensure_user(request.user)
+    deductions = request.data.get("deductions") or []
+    stars = _int_or_none(request.data.get("stars"))
+    if stars is not None and stars > 5:
+        raise ValueError("stars must be 1-5.")
+
+    updated = []
+    with transaction.atomic():
+        for item in deductions:
+            try:
+                product = Product.objects.select_for_update().get(id=item.get("product_id"), user=request.user)
+            except Product.DoesNotExist:
+                continue
+            raw = item.get("amount")
+            if raw in (None, ""):
+                continue  # products without an amount are not deducted
+            try:
+                amount = Decimal(str(raw))
+            except InvalidOperation:
+                raise ValueError("Invalid amount.")
+            if amount <= 0 or product.quantity is None:
+                continue
+            product.quantity = max(Decimal("0"), product.quantity - amount)
+            if product.quantity == 0:
+                product.status = "used"
+            product.save()
+            updated.append(product)
+
+    rid = _remember(request.user, request.data.get("recipe"))
+    people = [str(p)[:60] for p in (request.data.get("people") or [])][:10]
+    S.record_cook(request.user.id, rid, stars=stars, people=people)
+    title = str((request.data.get("recipe") or {}).get("title", ""))[:150]
+    last = RecipeRecommendation.objects.filter(user=request.user, recipe_title=title).order_by("-created_at").first()
+    if last:
+        last.was_selected = True
+        last.save(update_fields=["was_selected"])
+    return Response({"rid": rid, "updated_products": ProductSerializer(updated, many=True).data})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def save_view(request):
+    S.ensure_user(request.user)
+    rid = _remember(request.user, request.data.get("recipe"))
+    S.save(request.user.id, rid)
+    return Response({"rid": rid, "saved": True})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def unsave_view(request):
+    rid = _owned_rid(request.user, request.data.get("rid"))
+    S.unsave(request.user.id, rid)
+    return Response({"rid": rid, "saved": False})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def reject_view(request):
+    S.ensure_user(request.user)
+    rid = _remember(request.user, request.data.get("recipe"))
+    S.reject(request.user.id, rid)
+    return Response({"rid": rid, "rejected": True})
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def rate_view(request):
+    stars = _int_or_none(request.data.get("stars"))
+    if not stars or stars > 5:
+        raise ValueError("stars must be 1-5.")
+    rid = _owned_rid(request.user, request.data.get("rid"))
+    S.rate(request.user.id, rid, stars)
+    return Response({"rid": rid, "stars": stars})
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def my_recipes_view(request):
+    S.ensure_user(request.user)
+    return Response(S.my_recipes(request.user.id))
+
+
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def repeat_view(request):
+    """Cook a remembered recipe again: re-check it against today's kitchen."""
+    rid = request.data.get("rid")
+    row = S.recipe_by_rid(request.user.id, rid) if rid else None
+    if not row:
+        raise LookupError("Recipe not found.")
+    recipe = pipeline.recheck(request.user, row, pids=request.data.get("people") or [], language=_lang(request.data.get("lang")))
+    return Response(recipe)
+
+
+# ------------------------------------------------------------------ people
+@api_view(["GET", "POST"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def people_view(request):
+    S.ensure_user(request.user)
+    if request.method == "GET":
+        return Response(S.list_people(request.user.id))
+    person, unmatched = S.save_person(request.user.id, request.data)
+    return Response({"person": person, "unmatched": unmatched}, status=201)
+
+
+@api_view(["PUT", "DELETE"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def person_view(request, pid):
+    S.ensure_user(request.user)
+    if not pid.startswith(f"u{request.user.id}:"):
+        return Response({"detail": "Not found."}, status=404)
+    if request.method == "DELETE":
+        S.delete_person(request.user.id, pid)
+        return Response(status=204)
+    person, unmatched = S.save_person(request.user.id, request.data, pid=pid)
+    return Response({"person": person, "unmatched": unmatched})
+
+
+# ------------------------------------------------------------------ graph
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def vocab_view(request):
+    return Response(S.vocab())
+
+
+@api_view(["GET"])
+@permission_classes([IsAuthenticated])
+@graph_errors
+def graph_stats_view(request):
+    S.ensure_user(request.user)
+    return Response(S.stats(request.user.id))

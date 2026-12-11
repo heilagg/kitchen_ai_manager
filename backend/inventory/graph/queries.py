@@ -411,3 +411,12 @@ USER_GRAPH_SIZE = """
 MATCH (u:User {user_id: $uid})-[r]->(x)
 RETURN count(DISTINCT x) AS nodes, count(r) AS rels
 """
+
+# --- maintenance (tests / reset) -------------------------------------------
+RESET_USER_NODES = """
+MATCH (n)
+WHERE n:User OR n:Person OR n:Product OR n:CookEvent
+DETACH DELETE n
+"""
+
+RESET_USER_RECIPES = "MATCH (r:Recipe) WHERE r.owner_id IS NOT NULL DETACH DELETE r"
