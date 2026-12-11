@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { CalendarDays, ChefHat, Clock, Network, RefreshCw, WifiOff } from "lucide-react";
-import PlanView from "./PlanView";
+import PlanView, { PlanControls } from "./PlanView";
 import GraphBadge from "./GraphBadge";
 import { WhyPanel } from "./GraphPath";
 import { nutritionText } from "../utils";
@@ -28,7 +28,12 @@ export default function CookPanel({
   plan,
   planning,
   onPlan,
-  onShopAll,
+  planSettings,
+  setPlanSettings,
+  onNewPlan,
+  onReplace,
+  replacing,
+  onShopList,
 }) {
   const [openWhy, setOpenWhy] = useState(null);
 
@@ -99,11 +104,15 @@ export default function CookPanel({
             <ChefHat size={17} />
             {loading ? t.thinking : t.suggest}
           </button>
-          <button className="secondary" onClick={onPlan} disabled={loading || planning}>
-            <CalendarDays size={17} />
-            {planning ? t.planning : t.planDays}
-          </button>
         </div>
+        <PlanControls
+          t={t}
+          settings={planSettings}
+          setSettings={setPlanSettings}
+          onPlan={onPlan}
+          planning={planning && replacing === null}
+          disabled={loading || planning}
+        />
       </div>
 
       {ctx && (
@@ -129,7 +138,16 @@ export default function CookPanel({
         </div>
       )}
 
-      <PlanView t={t} plan={plan} onSelect={onSelect} onShopAll={onShopAll} />
+      <PlanView
+        t={t}
+        plan={plan}
+        onSelect={onSelect}
+        onShopList={onShopList}
+        onNewPlan={onNewPlan}
+        onReplace={onReplace}
+        busy={planning}
+        replacing={replacing}
+      />
 
       <div className="recipe-grid">
         {(result?.recipes || []).map((recipe) => (

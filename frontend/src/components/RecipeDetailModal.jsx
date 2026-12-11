@@ -6,6 +6,7 @@ import { fmt } from "../i18n";
 import { nutritionText } from "../utils";
 import { amountDisplay, totals } from "../servings";
 import ServingsStepper from "./ServingsStepper";
+import { coversText } from "./PlanView";
 
 function availabilityText(t, item) {
   switch (item.availability) {
@@ -45,7 +46,7 @@ export default function RecipeDetailModal({ t, recipe, onClose, onCook, onSave, 
         </div>
         {recipe.plan && (
           <p className="plan-note">
-            {fmt(t.planCookedOn, { day: recipe.plan.cook_day })} · {t.planEats}: {recipe.plan.meals_text}
+            {fmt(t.planCookOn, { day: recipe.plan.cook_day })} · {t.planEats}: {coversText(t, recipe.plan)}
             {recipe.plan.keeps_until ? ` · ${fmt(t.planKeepsUntil, { day: recipe.plan.keeps_until })}` : ""}
           </p>
         )}

@@ -35,6 +35,7 @@ urlpatterns = [
     path("recipes/repeat/", G.repeat_view, name="recipes_repeat"),
     path("shopping/", SH.shopping_list, name="shopping"),
     path("shopping/add-text/", SH.shopping_add_text, name="shopping_add_text"),
+    path("shopping/add-items/", SH.shopping_add_items, name="shopping_add_items"),
     path("shopping/bought-all/", SH.shopping_bought_all, name="shopping_bought_all"),
     path("shopping/clear-bought/", SH.shopping_clear_bought, name="shopping_clear_bought"),
     path("shopping/from-recipe/", SH.shopping_from_recipe, name="shopping_from_recipe"),

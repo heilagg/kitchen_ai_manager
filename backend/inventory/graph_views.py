@@ -12,6 +12,7 @@ from rest_framework.throttling import UserRateThrottle
 
 from .graph import GraphUnavailable
 from .graph import pipeline
+from .graph import planner
 from .graph import service as S
 from .models import AIUsageLog, Product, RecipeRecommendation
 from .pricing import estimated_cost
@@ -125,13 +126,26 @@ def generate_view(request):
 @throttle_classes([RecipeThrottle])
 @graph_errors
 def plan_view(request):
-    """{people, days: 2-5, lang} -> a plan that uses the most expiring food + one shopping list."""
-    result, usages = pipeline.plan(
-        request.user,
-        pids=request.data.get("people") or [],
-        days=_int_or_none(request.data.get("days")) or 3,
-        language=_lang(request.data.get("lang")),
+    """Meal plan. {people, days: 1-5, meals: ["breakfast"|"lunch"|"dinner"], mode: "daily"|"batch",
+    exclude: [titles of earlier plans], lang} -> dishes with portions, the day grid and one shopping list.
+    With {replace: index, dishes: [...current plan dishes]} only that dish is swapped."""
+    data = request.data
+    exclude = data.get("exclude") if isinstance(data.get("exclude"), list) else []
+    common = dict(
+        pids=data.get("people") or [],
+        days=data.get("days") or 3,
+        meals=data.get("meals") if isinstance(data.get("meals"), list) else None,
+        mode=data.get("mode") or "daily",
+        exclude=[str(t)[:150] for t in exclude][:80],
+        language=_lang(data.get("lang")),
     )
+    if data.get("replace") is not None:
+        index = data.get("replace")
+        if not isinstance(index, int):
+            raise ValueError("replace must be a dish index.")
+        result, usages = planner.replace(request.user, data.get("dishes"), index, **common)
+    else:
+        result, usages = planner.plan(request.user, **common)
     _log_usage(request.user, "meal_plan", usages)
     return Response(result)
 

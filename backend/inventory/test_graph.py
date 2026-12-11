@@ -550,17 +550,133 @@ class UseTodayTests(GraphTestCase):
 
 @override_settings(OPENAI_API_KEY="")
 class PlanTests(GraphTestCase):
-    def test_offline_three_day_plan_starts_with_most_urgent(self):
-        self.add_product("Spinach", 200, "g", 1)
-        self.add_product("Eggs", 6, "pcs", 3)
-        self.add_product("Feta", 150, "g", 3)
+    def setUp(self):
+        super().setUp()
+        self.spinach = self.add_product("Spinach", 300, "g", 0)  # good today only
+        self.eggs = self.add_product("Eggs", 6, "pcs", 4)
+        self.add_product("Feta", 150, "g", 2)
+        self.chicken = self.add_product("Chicken breast", 600, "g", 1)
         self.add_product("Pasta", 500, "g", 90)
         self.add_product("Potatoes", 2, "kg", 30)
-        data = self.client.post("/recipes/plan/", {"days": 3}, format="json").data
+        self.add_product("Rice", 1, "kg", 200)
+        self.add_product("Onion", 4, "pcs", 30)
+        self.add_product("Carrot", 4, "pcs", 20)
+        self.add_product("Milk", 1, "l", 3)
+
+    def post(self, **data):
+        response = self.client.post("/recipes/plan/", data, format="json")
+        self.assertEqual(response.status_code, 200, response.data)
+        return response.data
+
+    def assert_plan_is_sound(self, data):
+        products = {p.id: p for p in Product.objects.filter(user=self.user)}
+        taken = {}
+        for dish in data["dishes"]:
+            plan = dish["plan"]
+            # storage: never eaten after cook_day + fridge_life_days
+            for cover in plan["covers"]:
+                self.assertGreaterEqual(cover["day"], plan["cook_day"])
+                self.assertLessEqual(cover["day"], plan["cook_day"] + plan["fridge_life_days"], dish["title"])
+                self.assertIn(cover["meal"], dish["meals"])
+            self.assertEqual(plan["keeps_until"], plan["cook_day"] + plan["fridge_life_days"])
+            self.assertEqual(dish["servings"], plan["servings"])
+            for item in dish["ingredients"]:
+                for d in item.get("deduct") or []:
+                    product = products[d["product_id"]]
+                    # no product is used on a day after it expires (Day 1 = today)
+                    left = (product.expiration_date - date.today()).days
+                    self.assertGreaterEqual(left, plan["cook_day"] - 1, f"{product.name} on day {plan['cook_day']}")
+                    if d["amount"] is not None:
+                        taken[product.id] = taken.get(product.id, 0) + float(d["amount"])
+        # two dishes never take more of a product than there is
+        for pid, amount in taken.items():
+            self.assertLessEqual(amount, float(products[pid].quantity) + 1e-6, products[pid].name)
+        titles = [d["title"] for d in data["dishes"]]
+        self.assertEqual(len(titles), len(set(titles)))
+
+    def test_daily_plan_lunch_and_dinner(self):
+        data = self.post(days=3, meals=["lunch", "dinner"], mode="daily")
         self.assertEqual(data["mode"], "offline")
-        self.assertEqual([d["day"] for d in data["days"]], [1, 2, 3])
-        titles = [d["recipe"]["title"] for d in data["days"]]
-        self.assertEqual(len(set(titles)), 3)
-        first_ings = {i["graph_name"] for i in data["days"][0]["recipe"]["ingredients"]}
-        self.assertIn("Spinach", first_ings)
+        self.assertEqual(len(data["dishes"]), 6)
+        self.assertEqual(data["empty"], [])
+        self.assertEqual([len(d["meals"]) for d in data["days"]], [2, 2, 2])
+        self.assert_plan_is_sound(data)
+        for dish in data["dishes"]:
+            self.assertEqual(len(dish["plan"]["covers"]), 1)
+            self.assertEqual(dish["plan"]["covers"][0]["day"], dish["plan"]["cook_day"])
+        # the products that expire first go into Day 1
+        day1 = [d for d in data["dishes"] if d["plan"]["cook_day"] == 1]
+        used_day1 = {i["graph_name"] for d in day1 for i in d["ingredients"] if i.get("deduct")}
+        self.assertTrue(used_day1 & {"Spinach", "Chicken breast"})
         self.assertIsInstance(data["shopping"], list)
+
+    def test_batch_plan_respects_fridge_life_and_scales_portions(self):
+        friend = self.add_friend_with_nut_allergy()
+        pids = [S.self_pid(self.user.id), friend["pid"]]
+        data = self.post(days=3, meals=["lunch", "dinner"], mode="batch", people=pids)
+        self.assert_plan_is_sound(data)
+        self.assertLess(len(data["dishes"]), 6)  # cooking once covers several meals
+        covered = sorted((c["day"], c["meal"]) for d in data["dishes"] for c in d["plan"]["covers"])
+        self.assertEqual(covered, sorted((d, m) for d in (1, 2, 3) for m in ("lunch", "dinner")))
+        for dish in data["dishes"]:
+            self.assertEqual(dish["servings"], 2 * len(dish["plan"]["covers"]))
+            names = {i["graph_name"] for i in dish["ingredients"]}
+            self.assertFalse(names & {"Pine nuts", "Walnuts", "Almonds", "Hazelnuts", "Pesto"})
+            days = [c["day"] for c in dish["plan"]["covers"]]
+            for day in set(days):  # never the same dish twice in one day
+                self.assertEqual(days.count(day), 1)
+        self.assertTrue(any(len(d["plan"]["covers"]) > 1 for d in data["dishes"]))
+
+    def test_breakfast_only_plan_uses_breakfast_dishes(self):
+        data = self.post(days=3, meals=["breakfast"], mode="daily")
+        self.assertEqual(len(data["dishes"]), 3)
+        for dish in data["dishes"]:
+            self.assertIn("breakfast", dish["meals"])
+        self.assert_plan_is_sound(data)
+
+    def test_new_plan_does_not_repeat_dishes(self):
+        first = self.post(days=3, meals=["lunch", "dinner"], mode="daily")
+        titles = [d["title"] for d in first["dishes"]]
+        second = self.post(days=3, meals=["lunch", "dinner"], mode="daily", exclude=titles)
+        self.assertFalse({d["title"] for d in second["dishes"]} & set(titles))
+        self.assert_plan_is_sound(second)
+
+    def test_replace_one_dish(self):
+        data = self.post(days=3, meals=["lunch", "dinner"], mode="batch")
+        old = data["dishes"][0]
+        new = self.post(days=3, meals=["lunch", "dinner"], mode="batch", dishes=data["dishes"], replace=0)
+        titles = [d["title"] for d in new["dishes"]]
+        self.assertNotIn(old["title"], titles)
+        self.assertEqual(len(new["dishes"]), len(data["dishes"]))
+        self.assertEqual(set(titles) - {d["title"] for d in data["dishes"]}, set(titles) - {d["title"] for d in data["dishes"][1:]})
+        replaced = next(d for d in new["dishes"] if d["title"] not in {x["title"] for x in data["dishes"]})
+        self.assertEqual(replaced["plan"]["covers"], old["plan"]["covers"])
+        self.assert_plan_is_sound(new)
+
+    @override_settings(OPENAI_API_KEY="test-key")
+    @patch("inventory.ai.generate_recipes")
+    def test_ai_plan_ideas_are_checked_and_fridge_life_is_capped(self, mock_generate):
+        omelette = {**ai_recipe("Spinach omelette", 15), "fridge_life_days": 3}
+        omelette["ingredients"] = [{"name": "Spinach", "graph_name": "Spinach", "amount": "100 g", "amount_g": 100, "optional": False},
+                                   {"name": "Eggs", "graph_name": "Eggs", "amount": "2", "amount_g": 110, "optional": False}]
+        nutty = {**ai_recipe("Walnut chicken", 40), "fridge_life_days": 3}
+        nutty["ingredients"] = [{"name": "Walnuts", "graph_name": "Walnuts", "amount": "50 g", "amount_g": 50, "optional": False}]
+        mock_generate.return_value = ([omelette, nutty, ai_recipe("Chicken pasta bake", 50)], None)
+        friend = self.add_friend_with_nut_allergy()
+        with patch("inventory.ai.repair_recipe", side_effect=RuntimeError("down")):
+            data = self.post(days=3, meals=["lunch", "dinner"], mode="batch",
+                             people=[S.self_pid(self.user.id), friend["pid"]])
+        self.assertEqual(data["mode"], "ai")
+        self.assertIn("Batch cooking", mock_generate.call_args[0][0])
+        self.assert_plan_is_sound(data)
+        for dish in data["dishes"]:
+            self.assertNotIn("Walnuts", {i["graph_name"] for i in dish["ingredients"]})
+            if dish["title"] == "Spinach omelette":
+                self.assertEqual(dish["plan"]["fridge_life_days"], 1)
+                self.assertLessEqual(max(c["day"] for c in dish["plan"]["covers"]), dish["plan"]["cook_day"] + 1)
+
+    def test_plan_shopping_list_goes_to_the_list(self):
+        data = self.post(days=3, meals=["lunch", "dinner"], mode="daily")
+        items = [{"name": s["name"], "amount_g": s["amount_g"], "note": "plan"} for s in data["shopping"]]
+        added = self.client.post("/shopping/add-items/", {"items": items}, format="json").data
+        self.assertEqual(len(added), len({i["name"].lower() for i in items}))

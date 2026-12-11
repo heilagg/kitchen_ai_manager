@@ -40,6 +40,9 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
   const [cookMode, setCookMode] = useState(null);
   const [plan, setPlan] = useState(null);
   const [planning, setPlanning] = useState(false);
+  const [planSettings, setPlanSettings] = useState({ meals: ["lunch", "dinner"], mode: "daily" });
+  const [planShown, setPlanShown] = useState([]);
+  const [replacing, setReplacing] = useState(null);
 
   const scaleTimer = useRef(null);
 
@@ -203,15 +206,23 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
     }
   }
 
-  async function makePlan() {
+  // "New plan" keeps the settings and excludes every dish shown since the settings last changed.
+  useEffect(() => {
+    setPlanShown([]);
+  }, [selectedPeople.join(","), planSettings.meals.join(","), planSettings.mode, language]);
+
+  async function makePlan(again = false) {
     setPlanning(true);
+    setReplacing(null);
     setMessage("");
+    const exclude = again ? planShown : [];
     try {
       const data = await api("/recipes/plan/", {
         method: "POST",
-        body: JSON.stringify({ people: selectedPeople, days: 3, lang: language }),
+        body: JSON.stringify({ people: selectedPeople, days: 3, ...planSettings, exclude, lang: language }),
       });
       setPlan(data);
+      setPlanShown([...exclude, ...data.dishes.map((d) => d.title)]);
       setResult(null);
     } catch (error) {
       setMessage(error.message);
@@ -220,14 +231,46 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
     }
   }
 
-  async function shopAll(recipes) {
-    let total = 0;
-    for (const recipe of recipes) {
-      const added = await api("/shopping/from-recipe/", { method: "POST", body: JSON.stringify({ recipe }) });
-      total += added.length;
+  async function replaceDish(index) {
+    if (!plan) return;
+    setPlanning(true);
+    setReplacing(index);
+    setMessage("");
+    try {
+      const data = await api("/recipes/plan/", {
+        method: "POST",
+        body: JSON.stringify({
+          people: plan.settings.people,
+          days: plan.settings.days,
+          meals: plan.settings.meals,
+          mode: plan.settings.mode,
+          dishes: plan.dishes,
+          replace: index,
+          exclude: planShown,
+          lang: language,
+        }),
+      });
+      setPlan(data);
+      setPlanShown([...new Set([...planShown, ...data.dishes.map((d) => d.title)])]);
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setPlanning(false);
+      setReplacing(null);
     }
-    setMessage(fmt(t.addedMissing, { n: total }));
-    setShopKey((k) => k + 1);
+  }
+
+  async function shopList(items) {
+    try {
+      const added = await api("/shopping/add-items/", {
+        method: "POST",
+        body: JSON.stringify({ items: items.map((s) => ({ name: s.name, amount_g: s.amount_g, note: t.planNote })) }),
+      });
+      setMessage(fmt(t.addedMissing, { n: added.length }));
+      setShopKey((k) => k + 1);
+    } catch (error) {
+      setMessage(error.message);
+    }
   }
 
   async function addMissingToShopping(recipe) {
@@ -352,8 +395,13 @@ export default function Dashboard({ api, t, language, changeLanguage, onLogout, 
         onSelect={openRecipe}
         plan={plan}
         planning={planning}
-        onPlan={makePlan}
-        onShopAll={(recipes) => shopAll(recipes).catch((e) => setMessage(e.message))}
+        onPlan={() => makePlan(false)}
+        planSettings={planSettings}
+        setPlanSettings={setPlanSettings}
+        onNewPlan={() => makePlan(true)}
+        onReplace={replaceDish}
+        replacing={replacing}
+        onShopList={shopList}
       />
 
       {message && <p className="message">{message}</p>}

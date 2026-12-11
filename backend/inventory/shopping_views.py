@@ -188,6 +188,41 @@ def shopping_from_recipe(request):
     return Response(ShoppingItemSerializer(added, many=True).data, status=201)
 
 
+@api_view(["POST"])
+@permission_classes([IsAuthenticated])
+def shopping_add_items(request):
+    """Add a ready list (e.g. the plan's combined list): [{name, amount_g, note}]. Same names are merged."""
+    rows = request.data.get("items") or []
+    if not isinstance(rows, list) or len(rows) > 100:
+        return Response({"detail": "Send up to 100 items."}, status=400)
+    added = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "").strip()[:100]
+        if not name:
+            continue
+        try:
+            grams = float(row.get("amount_g") or 0)
+        except (TypeError, ValueError):
+            grams = 0
+        quantity, unit = _grams_to_unit(grams)
+        item = _open_item(request.user, name)
+        if item and quantity is not None and item.unit == unit and item.quantity is not None:
+            item.quantity += Decimal(str(quantity))
+            item.save(update_fields=["quantity"])
+        elif item and quantity is not None and item.quantity is None:
+            item.quantity, item.unit = Decimal(str(quantity)), unit
+            item.save(update_fields=["quantity", "unit"])
+        elif not item:
+            item = ShoppingItem.objects.create(
+                user=request.user, name=name, unit=unit, note=str(row.get("note") or "")[:150],
+                quantity=Decimal(str(quantity)) if quantity is not None else None,
+            )
+        added.append(item)
+    return Response(ShoppingItemSerializer(added, many=True).data, status=201)
+
+
 @api_view(["GET"])
 @permission_classes([IsAuthenticated])
 @graph_errors
